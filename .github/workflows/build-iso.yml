@@ -1,22 +1,16 @@
-# Swarmarchy ISO build (aarch64 / Snapdragon X Elite target)
+# Swarmarchy ISO build (aarch64 / Snapdragon X Elite)
 #
-# Replaces the old nightly-build.yml, which referenced a nonexistent `build_iso.sh`
-# and built for x86_64. This workflow mirrors the real local flow in
-# `bin/swarmarchy-iso-make` (privileged Arch container running `builder/build-iso.sh`),
-# but on a native arm64 runner with an Arch Linux ARM base image.
+# Builds the PUBLIC ISO: the same builder as bin/swarmarchy-iso-make (a privileged Arch Linux
+# ARM container running builder/build-iso.sh), on GitHub's native arm64 runner.
 #
-# ──────────────────────────────────────────────────────────────────────────────
-# ⚠️  This does NOT yet produce a bootable ISO. The aarch64 surgery is already done
-#     (profiledef arch=aarch64, build-iso.sh ARCH/packages.$ARCH, ALARM mirror,
-#     archlinuxarm-keyring, arm64 Node). What remains is the hard part:
-#       • archiso's `releng` profile is x86_64-only (no aarch64 profile) — likely
-#         switch the builder to `archboot`.
-#       • the Snapdragon kernel + Qualcomm firmware + DTB still need bundling.
-#     Expect the build to fail around the offline-mirror / releng-aarch64 step —
-#     that's the known frontier, not a regression. Run via workflow_dispatch to
-#     exercise the pipeline up to that point.
-#     Full blocker list + plan: BUILD-AARCH64.md.
-# ──────────────────────────────────────────────────────────────────────────────
+# No Qualcomm board firmware is bundled: this job never mounts /localpkgs, which is where
+# build-iso.sh takes the firmware (and other privately-licensed packages) from. At install
+# time swarmarchy-stage-qcom-firmware finds the firmware/ folder that docs/copy-qcom-firmware.ps1
+# makes, on a second USB stick or an extra partition on the install stick. Firmware-bundled
+# builds stay local (swarmarchy-iso-make).
+#
+# The ISO (~2.4 GB) is over GitHub's 2 GiB per-file release limit, so it is published only as
+# a short-lived workflow artifact (downloads as a .zip; needs a signed-in GitHub account).
 
 name: Build ISO (aarch64)
 
@@ -24,35 +18,28 @@ on:
   workflow_dispatch:
     inputs:
       installer_ref:
-        description: "swarmarchy installer git ref (branch/tag)"
+        description: "swarmarchy layer git ref (branch/tag) cloned into the ISO"
         required: false
-        # The Sway/aarch64 layer lives on rename-swarmarchy; switch back to
-        # "master" once that branch is merged.
-        default: "rename-swarmarchy"
+        default: "master"
       mirror:
         description: "Package mirror channel (stable|rc|edge)"
         required: false
         default: "stable"
-  # Nightly schedule disabled: the build can't succeed yet (known blockers above),
-  # so a cron would just email a failure every day. Re-enable once it produces an ISO.
-  # schedule:
-  #   - cron: "1 0 * * *" # nightly at 00:01 UTC
 
 permissions:
   contents: read
 
 env:
-  # Native arm64 Arch image. Swap if you prefer menci/archlinuxarm etc.
-  ARCH_BASE_IMAGE: "lopsided/archlinux-arm64v8:latest"
+  # Same image as swarmarchy-iso-make: the maintained aarch64 Arch Linux ARM image.
+  BUILD_IMAGE: "menci/archlinuxarm:latest"
   SWARMARCHY_INSTALLER_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
-  SWARMARCHY_INSTALLER_REF: ${{ github.event.inputs.installer_ref || 'rename-swarmarchy' }}
-  SWARMARCHY_MIRROR: ${{ github.event.inputs.mirror || 'stable' }}
+  SWARMARCHY_INSTALLER_REF: ${{ inputs.installer_ref || 'master' }}
+  SWARMARCHY_MIRROR: ${{ inputs.mirror || 'stable' }}
 
 jobs:
   build-iso:
-    # GitHub-hosted native arm64 runner (no qemu emulation needed).
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     steps:
       - name: Checkout (with archiso submodule)
@@ -60,34 +47,78 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Prepare output dir
-        run: mkdir -p release
+      # The runner guarantees only 14 GB of SSD; a build needs roughly 10-12 GB (1.5 GB offline
+      # mirror, the unpacked live root, a 2.4 GB squashfs and the ISO). Drop preinstalled
+      # toolchains this job never uses, then build on whichever disk has the most room.
+      - name: Free disk space and pick a scratch disk
+        run: |
+          set -euo pipefail
+          df -h / /mnt 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/share/swift
+          scratch_parent=/
+          if mountpoint -q /mnt; then
+            root_free=$(df --output=avail -B1 / | tail -1)
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            (( mnt_free > root_free )) && scratch_parent=/mnt
+          fi
+          scratch="${scratch_parent%/}/swarmarchy-build"
+          sudo mkdir -p "$scratch/cache" "$scratch/out"
+          sudo chown "$(id -u):$(id -g)" "$scratch/out"
+          echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
+          echo "Building in $scratch"
+          df -h / /mnt 2>/dev/null || true
 
-      - name: Build ISO in privileged Arch (ARM) container
+      # /var/cache holds everything large the builder writes (the copied releng profile, the
+      # offline mirror, pacman's package cache and mkarchiso's work dir), so it goes on the
+      # scratch disk instead of the container's overlay on /.
+      - name: Build ISO in privileged Arch Linux ARM container
         run: |
           set -euxo pipefail
-          docker run --rm --privileged \
+          docker run --rm --privileged --platform linux/arm64 \
+            -e "ARCH=aarch64" \
             -e "SWARMARCHY_INSTALLER_REPO=${SWARMARCHY_INSTALLER_REPO}" \
             -e "SWARMARCHY_INSTALLER_REF=${SWARMARCHY_INSTALLER_REF}" \
             -e "SWARMARCHY_MIRROR=${SWARMARCHY_MIRROR}" \
             -e "HOST_UID=$(id -u)" \
             -e "HOST_GID=$(id -g)" \
-            -v "${GITHUB_WORKSPACE}/release:/out" \
+            -v "${SCRATCH}/out:/out" \
+            -v "${SCRATCH}/cache:/var/cache" \
             -v "${GITHUB_WORKSPACE}/archiso:/archiso:ro" \
             -v "${GITHUB_WORKSPACE}/builder:/builder:ro" \
             -v "${GITHUB_WORKSPACE}/configs:/configs:ro" \
-            "${ARCH_BASE_IMAGE}" \
+            "${BUILD_IMAGE}" \
             /builder/build-iso.sh
 
-      - name: List build output
+      - name: Disk usage after build
         if: always()
-        run: ls -lh release/ || true
+        run: |
+          df -h / /mnt 2>/dev/null || true
+          sudo du -sh "${SCRATCH}/cache" "${SCRATCH}/out" 2>/dev/null || true
+
+      # Same naming as swarmarchy-iso-make: <mkarchiso name>-<layer ref>.iso.
+      - name: Name the ISO after the layer ref and checksum it
+        run: |
+          set -euo pipefail
+          cd "${SCRATCH}/out"
+          iso=$(ls -t ./*.iso | head -n1)
+          iso="${iso#./}"
+          named="${iso%.iso}-${SWARMARCHY_INSTALLER_REF//\//-}.iso"
+          mv "$iso" "$named"
+          sha256sum "$named" >"$named.sha256"
+          ls -lh
+          cat "$named.sha256"
 
       - name: Upload ISO artifact
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: swarmarchy-iso-${{ github.run_number }}
-          path: release/*.iso
-          retention-days: 14
+          path: |
+            ${{ env.SCRATCH }}/out/*.iso
+            ${{ env.SCRATCH }}/out/*.iso.sha256
+          # Shortest GitHub allows (whole days only). The ISO is downloadable as soon as the
+          # run finishes.
+          retention-days: 1
+          # The squashfs inside is already xz-compressed; zipping it again only costs time.
+          compression-level: 0
           if-no-files-found: error

@@ -61,9 +61,15 @@ The X1E Yoga has already been brought up by the community; follow these:
 > get a working Arch aarch64 base on the laptop (per joske's guide), then run the
 > installer over it — the custom ISO is polish, not a prerequisite.
 
-## How to exercise the pipeline now
+## How to build the ISO
 
-`workflow_dispatch` the `Build ISO (aarch64)` action (or run
-`SWARMARCHY_MIRROR=stable ARCH=aarch64 ./bin/swarmarchy-iso-make --no-boot-offer`).
-Expect it to fail at the `pacman -Syw` offline-mirror step until blockers #1–#2
-are resolved — that failure is the current, known frontier, not a regression.
+- **Public ISO, in CI:** run the `Build ISO (aarch64)` workflow from the Actions tab (or
+  `gh workflow run build-iso.yml`). It builds on GitHub's `ubuntu-24.04-arm` runner with
+  **no Qualcomm firmware**, and uploads the ISO plus a `.sha256` as a workflow artifact
+  kept for 1 day. It is not a release: the ~2.4 GB ISO is over GitHub's 2 GiB per-file
+  release limit. Firmware comes in at install time from the `firmware/` folder that
+  `docs/copy-qcom-firmware.ps1` (in the swarmarchy repo) makes, on a second USB stick or an
+  extra partition on the install stick.
+- **Private ISO, locally:** `./bin/swarmarchy-iso-make --no-boot-offer`. Bundles
+  `~/swarmarchy-pkgs-build/local` (board firmware and privately-licensed packages), so it
+  must never be published.
