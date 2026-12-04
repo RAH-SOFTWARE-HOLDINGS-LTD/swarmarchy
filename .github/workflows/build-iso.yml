@@ -6,8 +6,9 @@
 # No Qualcomm board firmware is bundled: this job never mounts /localpkgs, which is where
 # build-iso.sh takes the firmware (and other privately-licensed packages) from. At install
 # time swarmarchy-stage-qcom-firmware finds the firmware/ folder that docs/copy-qcom-firmware.ps1
-# makes, on a second USB stick or an extra partition on the install stick. Firmware-bundled
-# builds stay local (swarmarchy-iso-make).
+# makes, on a FIRMWARE partition added to the install stick after flashing (swarmarchy repo,
+# docs/06-custom-iso.md, "Flashing the USB" step 7). Firmware-bundled builds stay local
+# (swarmarchy-iso-make).
 #
 # The ISO (~2.4 GB) is over GitHub's 2 GiB per-file release limit, so it is published only as
 # short-lived workflow artifacts: the .iso and its .sha256, each downloadable unzipped (needs a

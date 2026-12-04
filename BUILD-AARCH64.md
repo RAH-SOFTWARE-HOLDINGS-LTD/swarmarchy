@@ -65,11 +65,12 @@ The X1E Yoga has already been brought up by the community; follow these:
 
 - **Public ISO, in CI:** run the `Build ISO (aarch64)` workflow from the Actions tab (or
   `gh workflow run build-iso.yml`). It builds on GitHub's `ubuntu-24.04-arm` runner with
-  **no Qualcomm firmware**, and uploads the `.iso` and its `.sha256` as two unzipped workflow artifacts,
-  kept for 1 day. It is not a release: the ~2.4 GB ISO is over GitHub's 2 GiB per-file
-  release limit. Firmware comes in at install time from the `firmware/` folder that
-  `docs/copy-qcom-firmware.ps1` (in the swarmarchy repo) makes, on a second USB stick or an
-  extra partition on the install stick.
+  **no Qualcomm firmware**, and uploads the `.iso` and its `.sha256` as two unzipped
+  workflow artifacts, kept for 1 day. It is not a release: the ~2.4 GB ISO is over GitHub's
+  2 GiB per-file release limit. Firmware comes in at install time from a `FIRMWARE`
+  partition added to the install stick after flashing, holding the `firmware/` folder that
+  `docs/copy-qcom-firmware.ps1` (in the swarmarchy repo) makes. See that repo's
+  `docs/06-custom-iso.md`, §"Flashing the USB" step 7.
 - **Private ISO, locally:** `./bin/swarmarchy-iso-make --no-boot-offer`. Bundles
   `~/swarmarchy-pkgs-build/local` (board firmware and privately-licensed packages), so it
   must never be published.
