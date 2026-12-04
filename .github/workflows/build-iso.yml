@@ -10,7 +10,8 @@
 # builds stay local (swarmarchy-iso-make).
 #
 # The ISO (~2.4 GB) is over GitHub's 2 GiB per-file release limit, so it is published only as
-# a short-lived workflow artifact (downloads as a .zip; needs a signed-in GitHub account).
+# short-lived workflow artifacts: the .iso and its .sha256, each downloadable unzipped (needs a
+# signed-in GitHub account).
 
 name: Build ISO (aarch64)
 
@@ -106,19 +107,29 @@ jobs:
           named="${iso%.iso}-${SWARMARCHY_INSTALLER_REF//\//-}.iso"
           mv "$iso" "$named"
           sha256sum "$named" >"$named.sha256"
+          echo "ISO_FILE=${SCRATCH}/out/$named" >>"$GITHUB_ENV"
           ls -lh
           cat "$named.sha256"
 
-      - name: Upload ISO artifact
+      # archive: false uploads the file as-is, so the download is the .iso itself, not a .zip.
+      # It takes exactly one file per upload, hence two steps; each artifact is named after its
+      # file. overwrite: re-running the job in the same run reuses those names.
+      # retention-days: 1 is the shortest GitHub allows (whole days only); the files are
+      # downloadable as soon as the run finishes.
+      - name: Upload ISO
         uses: actions/upload-artifact@v7
         with:
-          name: swarmarchy-iso-${{ github.run_number }}
-          path: |
-            ${{ env.SCRATCH }}/out/*.iso
-            ${{ env.SCRATCH }}/out/*.iso.sha256
-          # Shortest GitHub allows (whole days only). The ISO is downloadable as soon as the
-          # run finishes.
+          path: ${{ env.ISO_FILE }}
+          archive: false
+          overwrite: true
           retention-days: 1
-          # The squashfs inside is already xz-compressed; zipping it again only costs time.
-          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload ISO checksum
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ISO_FILE }}.sha256
+          archive: false
+          overwrite: true
+          retention-days: 1
           if-no-files-found: error
