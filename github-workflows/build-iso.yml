@@ -1,26 +1,27 @@
-# Swarmarchy ISO build (aarch64 / Snapdragon X Elite)
+# Swarmarchy ISO build (aarch64 / Snapdragon X Elite) -- TEMPLATE, does not run here
 #
-# Builds the PUBLIC ISO: the same builder as bin/swarmarchy-iso-make (a privileged Arch Linux
-# ARM container running builder/build-iso.sh), on GitHub's native arm64 runner.
+# Copy this file into a PRIVATE repository's .github/workflows/ and put the board firmware in
+# that repository's firmware/ folder (see README.md, "Building the ISO in GitHub Actions"). It is
+# kept outside .github/workflows on purpose: the ISO bundles what must never be published -- the
+# Qualcomm board firmware and the AUR packages brave-bin and obsidian-appimage, whose licences
+# allow personal use only -- and anyone who can read a repository can download its artifacts.
 #
-# No Qualcomm board firmware is bundled: this job never mounts /localpkgs, which is where
-# build-iso.sh takes the firmware (and other privately-licensed packages) from. At install
-# time swarmarchy-stage-qcom-firmware finds the firmware/ folder that docs/copy-qcom-firmware.ps1
-# makes, on a FIRMWARE partition added to the install stick after flashing (swarmarchy repo,
-# docs/06-custom-iso.md, "Flashing the USB" step 7). Firmware-bundled builds stay local
-# (swarmarchy-iso-make).
-#
-# The ISO (~2.4 GB) is over GitHub's 2 GiB per-file release limit, so it is published only as
-# short-lived workflow artifacts: the .iso and its .sha256, each downloadable unzipped (needs a
-# signed-in GitHub account).
+# It checks out the public swarmarchy-iso for the builder and runs the same privileged Arch Linux
+# ARM container. The extras reach the build the way they do in a local swarmarchy-iso-make build,
+# through /localpkgs: build-iso.sh copies /localpkgs/firmware into the ISO and puts the
+# /localpkgs packages into its offline repo. No FIRMWARE partition is needed at install time.
 
-name: Build ISO (aarch64)
+name: Build private ISO (aarch64)
 
 on:
   workflow_dispatch:
     inputs:
       installer_ref:
         description: "swarmarchy layer git ref (branch/tag) cloned into the ISO"
+        required: false
+        default: "master"
+      iso_ref:
+        description: "swarmarchy-iso git ref (branch/tag) to build with"
         required: false
         default: "master"
       mirror:
@@ -34,9 +35,12 @@ permissions:
 env:
   # Same image as swarmarchy-iso-make: the maintained aarch64 Arch Linux ARM image.
   BUILD_IMAGE: "menci/archlinuxarm:latest"
+  SWARMARCHY_ISO_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy-iso"
   SWARMARCHY_INSTALLER_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
   SWARMARCHY_INSTALLER_REF: ${{ inputs.installer_ref || 'master' }}
   SWARMARCHY_MIRROR: ${{ inputs.mirror || 'stable' }}
+  # Built from the AUR on every run and bundled into the ISO's offline repo.
+  AUR_PACKAGES: "brave-bin obsidian-appimage"
 
 jobs:
   build-iso:
@@ -44,9 +48,21 @@ jobs:
     timeout-minutes: 180
 
     steps:
-      - name: Checkout (with archiso submodule)
+      # Only firmware/ from the private repository; the rest of it has nothing to do with the build.
+      - name: Checkout firmware from this repository
         uses: actions/checkout@v7
         with:
+          path: private
+          sparse-checkout: |
+            /firmware/
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout swarmarchy-iso (with archiso submodule)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SWARMARCHY_ISO_REPO }}
+          ref: ${{ inputs.iso_ref || 'master' }}
+          path: swarmarchy-iso
           submodules: recursive
 
       # The runner guarantees only 14 GB of SSD; a build needs roughly 10-12 GB (1.5 GB offline
@@ -65,11 +81,41 @@ jobs:
             (( mnt_free > root_free )) && scratch_parent=/mnt
           fi
           scratch="${scratch_parent%/}/swarmarchy-build"
-          sudo mkdir -p "$scratch/cache" "$scratch/out"
+          sudo mkdir -p "$scratch/cache" "$scratch/out" "$scratch/localpkgs"
           sudo chown "$(id -u):$(id -g)" "$scratch/out"
           echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
           echo "Building in $scratch"
           df -h / /mnt 2>/dev/null || true
+
+      # makepkg refuses to run as root, so the packages are built by a throwaway user in the same
+      # image. DisableSandbox: pacman's download sandbox needs Landlock, which some kernels lack.
+      - name: Build the AUR packages
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/arm64 \
+            -e "AUR_PACKAGES=${AUR_PACKAGES}" \
+            -v "${SCRATCH}/localpkgs:/out" \
+            "${BUILD_IMAGE}" \
+            bash -euxo pipefail -c '
+              grep -q "^DisableSandbox" /etc/pacman.conf ||
+                sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
+              pacman-key --init
+              pacman-key --populate archlinuxarm
+              pacman -Syu --noconfirm --needed base-devel git sudo
+              useradd -m builder
+              echo "builder ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/builder
+              chown builder /out
+              for pkg in $AUR_PACKAGES; do
+                sudo -u builder git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "/home/builder/$pkg"
+                (cd "/home/builder/$pkg" && sudo -u builder env PKGDEST=/out makepkg -s --noconfirm)
+              done
+              ls -l /out'
+
+      - name: Stage the board firmware
+        run: |
+          set -euo pipefail
+          sudo cp -a private/firmware "${SCRATCH}/localpkgs/firmware"
+          sudo find "${SCRATCH}/localpkgs" -maxdepth 1 -printf '%f\n'
 
       # /var/cache holds everything large the builder writes (the copied releng profile, the
       # offline mirror, pacman's package cache and mkarchiso's work dir), so it goes on the
@@ -77,6 +123,7 @@ jobs:
       - name: Build ISO in privileged Arch Linux ARM container
         run: |
           set -euxo pipefail
+          iso="${GITHUB_WORKSPACE}/swarmarchy-iso"
           docker run --rm --privileged --platform linux/arm64 \
             -e "ARCH=aarch64" \
             -e "SWARMARCHY_INSTALLER_REPO=${SWARMARCHY_INSTALLER_REPO}" \
@@ -86,9 +133,10 @@ jobs:
             -e "HOST_GID=$(id -g)" \
             -v "${SCRATCH}/out:/out" \
             -v "${SCRATCH}/cache:/var/cache" \
-            -v "${GITHUB_WORKSPACE}/archiso:/archiso:ro" \
-            -v "${GITHUB_WORKSPACE}/builder:/builder:ro" \
-            -v "${GITHUB_WORKSPACE}/configs:/configs:ro" \
+            -v "${SCRATCH}/localpkgs:/localpkgs:ro" \
+            -v "${iso}/archiso:/archiso:ro" \
+            -v "${iso}/builder:/builder:ro" \
+            -v "${iso}/configs:/configs:ro" \
             "${BUILD_IMAGE}" \
             /builder/build-iso.sh
 

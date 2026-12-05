@@ -16,7 +16,7 @@ This repo was forked from `omarchy-iso` (x86_64) and is being retargeted to
   - Live-ISO extras: dropped `linux-t2`, `plymouth`, `omarchy-keyring`.
 - **`builder/archinstall.packages`** — dropped x86 microcode + `sof-firmware`;
   `linux` → `linux-aarch64`.
-- **`.github/workflows/build-iso.yml`** — runs on a native `ubuntu-24.04-arm`
+- **`github-workflows/build-iso.yml`** (template, see README) — runs on a native `ubuntu-24.04-arm`
   runner in an ARM Arch container.
 
 ## What still blocks a *bootable* image (ordered by severity)
@@ -63,14 +63,11 @@ The X1E Yoga has already been brought up by the community; follow these:
 
 ## How to build the ISO
 
-- **Public ISO, in CI:** run the `Build ISO (aarch64)` workflow from the Actions tab (or
-  `gh workflow run build-iso.yml`). It builds on GitHub's `ubuntu-24.04-arm` runner with
-  **no Qualcomm firmware**, and uploads the `.iso` and its `.sha256` as two unzipped
-  workflow artifacts, kept for 1 day. It is not a release: the ~2.4 GB ISO is over GitHub's
-  2 GiB per-file release limit. Firmware comes in at install time from a `FIRMWARE`
-  partition added to the install stick after flashing, holding the `firmware/` folder that
-  `docs/copy-qcom-firmware.ps1` (in the swarmarchy repo) makes. See that repo's
-  `docs/06-custom-iso.md`, §"Flashing the USB" step 7.
+- **ISO in CI, from a private repository:** copy `github-workflows/build-iso.yml` into a
+  private repository with the board firmware in its `firmware/` folder (README, "Building the
+  ISO in GitHub Actions"). It builds on GitHub's `ubuntu-24.04-arm` runner with the firmware,
+  `brave-bin` and `obsidian-appimage` bundled, and uploads the `.iso` and its `.sha256` as two
+  unzipped workflow artifacts, kept for 1 day. It must stay private, like the local build.
 - **Private ISO, locally:** `./bin/swarmarchy-iso-make --no-boot-offer`. Bundles
   `~/swarmarchy-pkgs-build/local` (board firmware and privately-licensed packages), so it
   must never be published.
