@@ -12,8 +12,8 @@
 #
 # Qualcomm licensing forbids redistributing these, so they are NEVER in a published ISO.
 # Sources, tried in order:
-#   1. Bundled: a PRIVATE build (swarmarchy-iso-make) copies the build host's
-#      ~/swarmarchy-pkgs-build/local/firmware into the ISO at $FW_BUNDLED: one dir per board,
+#   1. Bundled: the private ISO build copies the private repository's firmware/ folder
+#      into the ISO at $FW_BUNDLED: one dir per board,
 #      keyed by the DT firmware dir, e.g. x1e80100/LENOVO/83ED/qcadsp8380.mbn. Only this
 #      board's dir is used.
 #   2. User-staged: run docs/copy-qcom-firmware.ps1 on THIS machine's Windows to collect them

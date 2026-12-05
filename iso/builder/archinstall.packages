@@ -27,4 +27,4 @@ btrfs-progs        # mkfs.btrfs in the live ISO + btrfs tooling on the target
 # Removed for aarch64:
 #   amd-ucode, intel-ucode  -> x86 CPU microcode (n/a on ARM)
 #   sof-firmware            -> Intel audio DSP firmware (n/a)
-# Generic ALARM build — package verification uses archlinuxarm-keyring; no omarchy repo.
+# Generic ALARM build — package verification uses archlinuxarm-keyring.

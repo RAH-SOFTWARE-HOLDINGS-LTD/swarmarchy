@@ -23,7 +23,7 @@ archiso_pkg=$(curl -s https://geo.mirror.pkgbuild.com/extra/os/x86_64/ \
   | grep -o 'archiso-[0-9][^"]*-any.pkg.tar.zst' | sort -u | tail -1)
 $PACMAN -U "https://geo.mirror.pkgbuild.com/extra/os/x86_64/$archiso_pkg"
 
-# Generic build: verify ALARM packages with the Arch Linux ARM keyring (no omarchy repo/key).
+# Verify ALARM packages with the Arch Linux ARM keyring.
 $PACMAN -Sy archlinuxarm-keyring
 pacman-key --populate archlinuxarm
 
@@ -35,9 +35,9 @@ mkdir -p $offline_mirror_dir/
 
 # We base our ISO on the official arch ISO (releng) config.
 # NOTE(aarch64): upstream archiso ships ONLY an x86_64 `releng` profile. The copy
-# below is x86-centric (packages.x86_64, syslinux/BIOS, x86 microcode). A fully
-# bootable aarch64 ISO needs this profile adapted for Arch Linux ARM. See
-# BUILD-AARCH64.md. We retarget the package-list filename and strip x86-only pkgs.
+# below is x86-centric (packages.x86_64, syslinux/BIOS, x86 microcode); our configs/
+# overlay and the steps below adapt it: aarch64 package list, x86-only packages
+# stripped, GRUB-only UEFI boot.
 cp -r /archiso/configs/releng/* $build_cache_dir/
 rm "$build_cache_dir/airootfs/etc/motd"
 
@@ -101,7 +101,8 @@ echo "Layer executables recorded: $(wc -l <"$build_cache_dir/airootfs/root/swarm
 
 # Bundle Qualcomm board firmware, if present on the build host. These blobs are
 # proprietary: the ISO is for private use only and must never be published. They come from
-# ~/swarmarchy-pkgs-build/local/firmware (see swarmarchy-iso-make) and are read by
+# the private repository's firmware/ folder (iso/github-workflows/build-iso.yml, or
+# swarmarchy-iso-make's SWARMARCHY_FIRMWARE_DIR) and are read by
 # swarmarchy-stage-qcom-firmware at install time. Without them that script falls back to
 # looking for a user-staged firmware/ directory on a second disk.
 if [[ -d /localpkgs/firmware ]]; then
@@ -170,14 +171,14 @@ all_packages+=($(strip_pkgs /builder/archinstall.packages))
 # Download all the packages to the offline mirror inside the ISO.
 #
 # A single `pacman -Syw` aborts on any name no sync repo carries, so classify each name first:
-#   1. a sync repo can supply it (ALARM, our R2 [swarmarchy] repo, or as a provider such as
+#   1. a sync repo can supply it (ALARM, our [swarmarchy] release repo, or as a provider such as
 #      `linux`) -> downloaded below, as always;
 #   2. not in a repo, but prebuilt in /localpkgs            -> copied into the mirror;
 #   3. neither (AUR-only)                                   -> skipped here; the installer's
 #      swarmarchy-pkg-add falls back to yay when the target is online.
-# /localpkgs is ~/swarmarchy-pkgs-build/local on the host (see swarmarchy-iso-make). It holds
-# packages whose licence forbids public redistribution (obsidian-appimage), so they ride in the
-# ISO for private use only -- NEVER upload them to the public R2 repo.
+# /localpkgs holds packages whose licences forbid public redistribution (brave-bin,
+# obsidian-appimage), from the private repository's private-packages release; they ride in the
+# ISO for private use only -- NEVER publish them in the public [swarmarchy] release.
 mkdir -p /tmp/offlinedb
 pacman_online=(pacman --config /configs/pacman-online.conf --noconfirm --disable-sandbox --dbpath /tmp/offlinedb)
 "${pacman_online[@]}" -Sy

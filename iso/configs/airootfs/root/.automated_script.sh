@@ -54,9 +54,9 @@ install_swarmarchy() {
   chroot_bash -lc "sudo pacman -S --noconfirm --needed gum" >/dev/null
   chroot_bash -lc "SWARMARCHY_PATH=$SWARMARCHY_SRC source $SWARMARCHY_SRC/install.sh || bash"
 
-  # Stage the board's own Qualcomm firmware onto the new root. Licensing forbids shipping it in
-  # the ISO, so this sources the blobs the board's device tree names (firmware-name) from the
-  # ISO's private bundle or a user-staged firmware/ dir (copy-qcom-firmware.ps1) and drops them
+  # Stage the board's own Qualcomm firmware onto the new root. Licensing forbids publishing it,
+  # so only the private ISO bundles it; this sources the blobs the board's device tree names
+  # (firmware-name) from that bundle or a user-staged firmware/ dir (copy-qcom-firmware.ps1) and drops them
   # at the exact paths the msm / remoteproc drivers probe. Best-effort and non-fatal (no-op on
   # anything but Snapdragon X).
   #
@@ -477,7 +477,7 @@ limit_target_firmware() {
   #
   # Also keep every file this board's device tree requests (firmware-name). Reference boards
   # (CRD, QCP, IoT EVK) get theirs ONLY from this package; on laptops the package copy is the
-  # fallback for anything swarmarchy-stage-qcom-firmware finds no Windows copy of. Files it
+  # fallback for anything swarmarchy-stage-qcom-firmware finds no bundled or Windows copy of. Files it
   # does stage it overwrites and marks NoUpgrade, so package upgrades cannot undo that.
   [[ -r $SNAPDRAGON_HW ]] && bash "$SNAPDRAGON_HW" soc >/dev/null 2>&1 || return 0
   local keep_dt="" rel
