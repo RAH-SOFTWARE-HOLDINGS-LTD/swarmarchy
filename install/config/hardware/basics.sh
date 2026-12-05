@@ -12,7 +12,7 @@ sudo systemctl mask systemd-networkd-wait-online.service
 
 # Hand addressing to iwd and get systemd-networkd out of the way entirely.
 #
-# archinstall now runs with "network_config": {"type": "iwd"} (swarmarchy-iso), so the
+# archinstall now runs with "network_config": {"type": "iwd"} (iso/), so the
 # live archiso 20-wlan.network is no longer copied into the target. This step stays as
 # the backstop: archinstall enables systemd-networkd in EVERY mode except NetworkManager,
 # so even standalone-iwd leaves the units enabled. system/etc/iwd/main.conf sets

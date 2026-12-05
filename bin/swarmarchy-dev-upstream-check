@@ -6,17 +6,17 @@
 # Read-only: compares what the ISO ships against upstream. Writes nothing, uploads nothing,
 # needs no credentials. Exit 0 = all current, 1 = something stale, 2 = a source was unreachable.
 #
-#   packages     the [swarmarchy] repo in swarmarchy-iso/configs/pacman-online.conf
+#   packages     the [swarmarchy] repo in iso/configs/pacman-online.conf
 #                (public swarmarchy.db) vs the AUR (RPC), compared with vercmp
 #   gpakosz      config/tmux/tmux.conf vs upstream gpakosz/.tmux, pinned in config/tmux/UPSTREAM
 #
 # Overrides: SWARMARCHY_REPO (default ~/.local/share/swarmarchy), SWARMARCHY_ISO_DIR
-# (default ~/.local/share/swarmarchy-iso).
+# (default $SWARMARCHY_REPO/iso).
 
 set -uo pipefail
 
 REPO=${SWARMARCHY_REPO:-$HOME/.local/share/swarmarchy}
-ISO_DIR=${SWARMARCHY_ISO_DIR:-$HOME/.local/share/swarmarchy-iso}
+ISO_DIR=${SWARMARCHY_ISO_DIR:-$REPO/iso}
 PACMAN_CONF=$ISO_DIR/configs/pacman-online.conf
 UPSTREAM_FILE=$REPO/config/tmux/UPSTREAM
 GPAKOSZ_REPO=https://github.com/gpakosz/.tmux
@@ -39,7 +39,7 @@ check_packages() {
     return
   fi
 
-  if ! curl -fsS --max-time 30 -o "$work/swarmarchy.db" "$url/swarmarchy.db" 2>"$work/err"; then
+  if ! curl -fsSL --max-time 30 -o "$work/swarmarchy.db" "$url/swarmarchy.db" 2>"$work/err"; then
     echo "  cannot fetch $url/swarmarchy.db: $(head -1 "$work/err")"
     unreachable=1
     return

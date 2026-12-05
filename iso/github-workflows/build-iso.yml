@@ -6,7 +6,7 @@
 # Qualcomm board firmware and the AUR packages brave-bin and obsidian-appimage, whose licences
 # allow personal use only -- and anyone who can read a repository can download its artifacts.
 #
-# It checks out the public swarmarchy-iso for the builder and runs the same privileged Arch Linux
+# It checks out the public swarmarchy repo (the builder is its iso/) and runs the same privileged Arch Linux
 # ARM container. The extras reach the build the way they do in a local swarmarchy-iso-make build,
 # through /localpkgs: build-iso.sh copies /localpkgs/firmware into the ISO and puts the
 # /localpkgs packages into its offline repo. No FIRMWARE partition is needed at install time.
@@ -16,12 +16,8 @@ name: Build private ISO (aarch64)
 on:
   workflow_dispatch:
     inputs:
-      installer_ref:
-        description: "swarmarchy layer git ref (branch/tag) cloned into the ISO"
-        required: false
-        default: "master"
-      iso_ref:
-        description: "swarmarchy-iso git ref (branch/tag) to build with"
+      ref:
+        description: "swarmarchy git ref (branch/tag): the builder in iso/ and the layer installed"
         required: false
         default: "master"
 
@@ -31,9 +27,8 @@ permissions:
 env:
   # Same image as swarmarchy-iso-make: the maintained aarch64 Arch Linux ARM image.
   BUILD_IMAGE: "menci/archlinuxarm:latest"
-  SWARMARCHY_ISO_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy-iso"
   SWARMARCHY_INSTALLER_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
-  SWARMARCHY_INSTALLER_REF: ${{ inputs.installer_ref || 'master' }}
+  SWARMARCHY_INSTALLER_REF: ${{ inputs.ref || 'master' }}
 
 jobs:
   build-iso:
@@ -50,12 +45,12 @@ jobs:
             /firmware/
           sparse-checkout-cone-mode: false
 
-      - name: Checkout swarmarchy-iso (with archiso submodule)
+      - name: Checkout swarmarchy (with the iso/archiso submodule)
         uses: actions/checkout@v7
         with:
-          repository: ${{ env.SWARMARCHY_ISO_REPO }}
-          ref: ${{ inputs.iso_ref || 'master' }}
-          path: swarmarchy-iso
+          repository: ${{ env.SWARMARCHY_INSTALLER_REPO }}
+          ref: ${{ env.SWARMARCHY_INSTALLER_REF }}
+          path: swarmarchy
           submodules: recursive
 
       # The runner guarantees only 14 GB of SSD; a build needs roughly 10-12 GB (1.5 GB offline
@@ -105,7 +100,7 @@ jobs:
       - name: Build ISO in privileged Arch Linux ARM container
         run: |
           set -euxo pipefail
-          iso="${GITHUB_WORKSPACE}/swarmarchy-iso"
+          iso="${GITHUB_WORKSPACE}/swarmarchy/iso"
           docker run --rm --privileged --platform linux/arm64 \
             -e "ARCH=aarch64" \
             -e "SWARMARCHY_INSTALLER_REPO=${SWARMARCHY_INSTALLER_REPO}" \
