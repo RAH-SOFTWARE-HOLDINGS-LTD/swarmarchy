@@ -9,12 +9,13 @@ every directory is for, and how you'd rebuild it from scratch.
 
 Swarmarchy is a fork of **Omarchy** (DHH's opinionated Arch desktop), re-targeted from
 x86_64 **Hyprland** to **aarch64 Sway** for a Lenovo **Yoga Slim 7x (Snapdragon X
-Elite)**. It is **two repositories**:
+Elite)**. One repository holds both halves (the ISO builder was the separate swarmarchy-iso
+repository until it was merged in as `iso/`):
 
-| Repo | Role | Bootable? |
+| Part | Role | Bootable? |
 |---|---|---|
-| **swarmarchy** (this one) | the **post-install configuration layer** — dotfiles + the `swarmarchy-*` command toolbox + package manifests + ordered install scripts. Runs *on top of* a base Arch system. | No |
-| **swarmarchy-iso** | the **archiso ISO builder** — produces the bootable installer image that sets up base Arch and then runs swarmarchy. | Produces the ISO |
+| the layer (the repository root) | the **post-install configuration layer** — dotfiles + the `swarmarchy-*` command toolbox + package manifests + ordered install scripts. Runs *on top of* a base Arch system. | No |
+| `iso/` | the **archiso ISO builder** — produces the bootable installer image that sets up base Arch and then runs the layer. | Produces the ISO |
 
 > Key idea: **swarmarchy is a layer, not an OS.** The ISO (or a manual base Arch
 > install) lays down Arch; swarmarchy then turns it into the Sway desktop. That's why
@@ -66,17 +67,17 @@ Elite)**. It is **two repositories**:
 > `~/.local/share/applications/icons`. To drop a web-app, remove its line in `webapps.sh`
 > and its icon. Zoom is kept for its `x-scheme-handler/zoommtg` registration.
 
-### swarmarchy-iso (the ISO builder)
+### iso/ (the ISO builder) and packages/
 | Path | What it is |
 |---|---|
-| `configs/profiledef.sh` | archiso profile — `arch=aarch64`, `bootmodes=('uefi.grub')` |
-| `configs/pacman-online-*.conf` | which package **mirror** the build pulls from (see the `aarch64.example`) |
-| `builder/build-iso.sh` | the build: copy the archiso `releng` profile, download every package from the manifests into an **offline mirror**, run `mkarchiso` |
-| `builder/archinstall.packages` | the live-env + base-install package set |
-| `bin/swarmarchy-iso-make` | the entry command — `./bin/swarmarchy-iso-make` (output → `release/`) |
-| `archiso/` | the archiso tool itself (git submodule) |
-| `.github/workflows/build-iso.yml` | CI build on an aarch64 runner |
-| `BUILD-AARCH64.md` | the remaining aarch64 build blockers + plan |
+| `iso/configs/profiledef.sh` | archiso profile — `arch=aarch64`, `bootmodes=('uefi.grub')` |
+| `iso/configs/pacman-online.conf` | the package repos the build pulls from: Arch Linux ARM + `[swarmarchy]` |
+| `iso/builder/build-iso.sh` | the build: copy the archiso `releng` profile, download every package from the manifests into an **offline mirror**, run `mkarchiso` |
+| `iso/builder/archinstall.packages` | the live-env + base-install package set |
+| `iso/github-workflows/` | the ISO workflows, as templates for a **private** repository (see `iso/README.md`) |
+| `iso/bin/swarmarchy-iso-make` | backup local build (output → `iso/release/`) |
+| `iso/archiso/` | the archiso tool itself (git submodule) |
+| `packages/`, `.github/workflows/packages.yml` | the `[swarmarchy]` package repo, rebuilt monthly into the GitHub Release `packages-aarch64` |
 
 ---
 
@@ -84,10 +85,10 @@ Elite)**. It is **two repositories**:
 
 To build an ISO that installs Arch on a Snapdragon X Elite and boots into Sway:
 
-1. **Fork the two upstream bases:** `basecamp/omarchy` (config layer) and
+1. **Fork the upstream bases:** `basecamp/omarchy` (config layer) and
    `basecamp/omarchy-iso` (ISO builder) — or fork this project
-   (`RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy` + `…-iso`), which already has the
-   aarch64/Sway work done.
+   (`RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy`, ISO builder included in `iso/`), which already
+   has the aarch64/Sway work done.
 2. **Define the packages:** edit `install/swarmarchy-base.packages` (desktop + apps) and
    `install/swarmarchy-other.packages` (base system + drivers). Every package is one line
    with an inline `# note`. This is the master list of what the OS installs.
@@ -103,13 +104,12 @@ To build an ISO that installs Arch on a Snapdragon X Elite and boots into Sway:
 7. **Wire the install order:** the `install/*/all.sh` files decide which scripts run and
    in what sequence (preflight → packaging → config → login → post-install).
    `install.sh` sources them. Add/remove steps here.
-8. **In the iso repo:** set `configs/profiledef.sh` to `arch=aarch64`; point
-   `configs/pacman-online-*.conf` at an **Arch Linux ARM** mirror; `build-iso.sh` then
-   bakes every package from the manifests into an offline mirror inside the ISO.
-9. **Build the ISO:** `./bin/swarmarchy-iso-make` (→ `release/`), or trigger the GitHub
-   Action. (See `BUILD-AARCH64.md` for the kernel/firmware/mirror work still required.)
-10. **Test:** boot the ISO in a VM (`docs/04-testing.md`), then install on the
-    real machine following the references in `BUILD-AARCH64.md`.
+8. **In `iso/`:** `configs/profiledef.sh` is `arch=aarch64`; `configs/pacman-online.conf`
+   points at **Arch Linux ARM** plus the `[swarmarchy]` release; `build-iso.sh` then bakes
+   every package from the manifests into an offline mirror inside the ISO.
+9. **Build the ISO** in a private repository's GitHub Actions (`iso/README.md`), or
+   locally with `iso/bin/swarmarchy-iso-make`.
+10. **Flash and install:** `06-custom-iso.md`.
 
 ---
 
@@ -118,9 +118,7 @@ To build an ISO that installs Arch on a Snapdragon X Elite and boots into Sway:
 |---|---|---|
 | 00 | `00-README.md` | this overview |
 | 01 | `01-removed-packages.md` | every package cut from upstream Omarchy, and why |
-| 02 | `02-summary-of-changes.md` | high-level "what changed" (Sway, ARM64, strip) |
 | 03 | `03-hyprland-to-sway-conversion.md` | the compositor conversion + the `bin/` script ports |
 | 04 | `04-testing.md` | Testing **in a VM** — build a throwaway VM (or skip if you already have Linux/a VM), then run the config/script tests |
-| 05 | `05-install-on-yoga.md` | **Path A** — install on the Yoga (base Arch-ARM + the layer) **and bare-metal verification** (recommended) |
-| 06 | `06-custom-iso.md` | **Path B** — build the custom aarch64 USB installer (later/polish) |
-| — | `swarmarchy-iso/BUILD-AARCH64.md` | the aarch64 ISO-build blockers + the kernel/firmware plan |
+| 06 | `06-custom-iso.md` | build, flash and run the USB installer |
+| — | `archive/` | history: 02 summary of changes, 05 the manual install (Path A), 06's background, 07 the ISO build plan, the old ISO-build blockers |

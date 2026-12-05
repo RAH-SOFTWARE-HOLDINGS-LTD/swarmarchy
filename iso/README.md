@@ -1,26 +1,9 @@
 # Swarmarchy ISO
 
-The Swarmarchy ISO streamlines [the installation of Swarmarchy](https://learn.omacom.io/2/the-swarmarchy-manual/50/getting-started). It includes the Swarmarchy Configurator as a front-end to archinstall and automatically launches the [Swarmarchy Installer](https://github.com/basecamp/omarchy) after base arch has been setup.
-
-## Downloading the latest ISO
-
-See the ISO link on [omarchy.org](https://omarchy.org).
-
-## Creating the ISO
-
-Run `./bin/swarmarchy-iso-make` and the output goes into `./release`. You can build from your local $SWARMARCHY_PATH for testing by using `--local-source` or from a checkout of the dev branch (instead of master) by using `--dev`.
-
-### Environment Variables
-
-You can customize the repositories used during the build process by passing in variables:
-
-- `SWARMARCHY_INSTALLER_REPO` - GitHub repository for the installer (default: `basecamp/omarchy`)
-- `SWARMARCHY_INSTALLER_REF` - Git ref (branch/tag) for the installer (default: `master`)
-
-Example usage:
-```bash
-SWARMARCHY_INSTALLER_REPO="myuser/swarmarchy-fork" SWARMARCHY_INSTALLER_REF="some-feature" ./bin/swarmarchy-iso-make
-```
+The Swarmarchy ISO installs Swarmarchy on Snapdragon X laptops (aarch64). It includes the
+Swarmarchy Configurator as a front-end to archinstall, and runs the layer's `install.sh` (the
+repository root) once base Arch is set up. Flashing and running it:
+[`docs/06-custom-iso.md`](../docs/06-custom-iso.md).
 
 ## Building the ISO in GitHub Actions
 
@@ -37,9 +20,13 @@ run in this public repository: the ISO bundles the Qualcomm board firmware and A
 4. Run **Build private ISO (aarch64)**. The `.iso` and its `.sha256` download from the run page
    for 1 day.
 
-## Testing the ISO
+## Building the ISO locally (backup)
 
-Run `./bin/swarmarchy-iso-boot [release/swarmarchy.iso]`.
+`bin/swarmarchy-iso-make` builds the same private ISO into `release/` when Actions is not
+available. It needs `SWARMARCHY_FIRMWARE_DIR` (the board firmware folder) and
+`SWARMARCHY_PRIVATE_REPO` (the private repository with the `private-packages` release, read with
+`gh`); `--local-source` installs the layer from this checkout instead of cloning it. The result
+must stay private.
 
 ## Install-failure log upload
 
