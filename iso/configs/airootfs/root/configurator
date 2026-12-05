@@ -1,0 +1,889 @@
+#!/bin/bash
+
+# Rely on Swarmarchy for styling and error handling
+source "$SWARMARCHY_INSTALL/helpers/all.sh"
+
+# Ensure tzupdate is available for guessing timezone
+command -v tzupdate >/dev/null || sudo pacman -Sy --noconfirm tzupdate
+
+abort() {
+  gum style "${1:-Aborted installation}"
+  echo
+  gum style "You can retry later by running: ./.automated_script.sh"
+  exit 1
+}
+
+step() {
+  clear_logo
+  echo
+  gum style "$1"
+  echo
+}
+
+notice() {
+  clear_logo
+  echo
+  gum spin --spinner "pulse" --title "$1" -- sleep "${2:-2}"
+  echo
+}
+
+# STEP 0: WI-FI (only when offline)
+#
+# The install works from the ISO's offline repo, but the failure-log upload needs a network.
+# Shown under the Swarmarchy logo, like every other step; swarmarchy-live-wifi exits silently
+# when already online and always exits 0.
+clear_logo
+echo
+swarmarchy-live-wifi || true
+
+# STEP 1: KEYBOARD LAYOUT
+
+keyboard_form() {
+  step "Let's setup your machine..."
+  keyboards=$'Azerbaijani|azerty
+Belarusian|by
+Belgian|be-latin1
+Bosnian|ba
+Bulgarian|bg-cp1251
+Croatian|croat
+Czech|cz
+Danish|dk-latin1
+Dutch|nl
+English (UK)|uk
+English (US)|us
+English (US, Dvorak)|dvorak
+English (US, Colemak)|colemak
+Estonian|et
+Finnish|fi
+French|fr
+French (Canada)|cf
+French (Switzerland)|fr_CH
+Georgian|ge
+German|de
+German (Switzerland)|de_CH-latin1
+Greek|gr
+Hebrew|il
+Hungarian|hu
+Icelandic|is-latin1
+Irish|ie
+Italian|it
+Japanese|jp106
+Kazakh|kazakh
+Khmer (Cambodia)|khmer
+Kyrgyz|kyrgyz
+Lao|la-latin1
+Latvian|lv
+Lithuanian|lt
+Macedonian|mk-utf
+Norwegian|no-latin1
+Polish|pl
+Portuguese|pt-latin1
+Portuguese (Brazil)|br-abnt2
+Romanian|ro
+Russian|ru
+Serbian|sr-latin
+Slovak|sk-qwertz
+Slovenian|slovene
+Spanish|es
+Spanish (Latin American)|la-latin1
+Swedish|sv-latin1
+Tajik|tj_alt-UTF8
+Turkish|trq
+Ukrainian|ua'
+  choice=$(printf '%s\n' "$keyboards" | cut -d'|' -f1 | gum choose --height 10 --selected "English (US)" --header "Select keyboard layout") || abort
+  keyboard=$(printf '%s\n' "$keyboards" | awk -F'|' -v c="$choice" '$1==c{print $2; exit}')
+
+  # Only attempt to load keyboard layout if we're on a real console
+  # loadkeys only works on Linux virtual consoles (tty), not in terminal emulators
+  if [[ $(tty 2>/dev/null) == "/dev/tty"* ]]; then
+    loadkeys "$keyboard" 2>/dev/null
+  fi
+}
+
+keyboard_form
+
+# STEP 2: USER
+
+user_form() {
+  step "Let's setup your user account..."
+
+  while true; do
+    username=$(gum input --placeholder "Alphanumeric without spaces (like dhh)" --prompt.foreground="#845DF9" --prompt "Username> ") || abort
+
+    if [[ "$username" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]]; then
+      break
+    else
+      notice "Username must be alphanumeric with no spaces" 1
+    fi
+  done
+
+  while true; do
+    password=$(gum input --placeholder "Used for user + root, and disk encryption when enabled" --prompt.foreground="#845DF9" --password --prompt "Password> ") || abort
+    password_confirmation=$(gum input --placeholder "Must match the password you just typed" --prompt.foreground="#845DF9" --password --prompt "Confirm> ") || abort
+
+    if [[ -n "$password" && "$password" == "$password_confirmation" ]]; then
+      break
+    elif [[ -z "$password" ]]; then
+      notice "Your password can't be blank!" 1
+    else
+      notice "Passwords didn't match!" 1
+    fi
+  done
+
+  # Hash the password using yescrypt
+  password_hash=$(printf '%s' "$password" | openssl passwd -6 -stdin)
+
+  full_name=$(gum input --placeholder "Used for git authentication (hit return to skip)" --prompt.foreground="#845DF9" --prompt "Full name> ")
+  email_address=$(gum input --placeholder "Used for git authentication (hit return to skip)" --prompt.foreground="#845DF9" --prompt "Email address> ")
+
+  while true; do
+    hostname=$(gum input --placeholder "Letters, digits, and dashes (or return for 'swarmarchy')" --prompt.foreground="#845DF9" --prompt "Hostname> ")
+
+    if [[ "$hostname" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
+      break
+    elif [[ -z $hostname ]]; then
+      hostname="swarmarchy"
+      break
+    else
+      notice "Hostname must be 1-63 letters, digits, or dashes, and cannot start or end with a dash" 1
+    fi
+  done
+
+  # Pick timezone
+  geo_guessed_timezone=$(tzupdate -p 2>/dev/null)
+
+  if [[ -n $geo_guessed_timezone ]]; then
+    timezone=$(timedatectl list-timezones | gum choose --height 10 --selected "$geo_guessed_timezone" --header "Timezone") || abort
+  else
+    timezone=$(timedatectl list-timezones | gum filter --height 10 --header "Timezone") || abort
+  fi
+}
+
+# STEP 2b: OPTIONAL FEATURES
+#
+# These three used to be asked in the chroot phase by install/preflight/{printing,
+# containers,lazydocker}.sh -- i.e. AFTER the whole archinstall base install had run,
+# so the user answered the identity block, waited through the base install, then got
+# asked three more questions. Asking them here puts every question in one place.
+#
+# Each preflight script skips its prompt when its variable is already set, so passing
+# these through to the chroot (see chroot_bash in .automated_script.sh) is all that is
+# needed -- the preflight scripts themselves are unchanged and still prompt for a
+# layer-only install onto an existing Arch system.
+#
+# Wording is kept identical to the preflight scripts on purpose.
+
+features_form() {
+  step "A few optional extras..."
+
+  if gum confirm \
+    --affirmative "Install printing" \
+    --negative "Skip printing" \
+    "Set up printer support (CUPS)? Needed only if you print from this machine."; then
+    printing=1
+  else
+    printing=0
+  fi
+
+  if gum confirm \
+    --default=false \
+    --affirmative "Install containers" \
+    --negative "Skip" \
+    "Install Podman and docker-compose (rootless containers)?"; then
+    containers=1
+  else
+    containers=0
+  fi
+
+  # lazydocker needs a container engine, so it is only offered alongside Podman.
+  if [[ $containers == 1 ]]; then
+    if gum confirm \
+      --default=false \
+      --affirmative "Install lazydocker" \
+      --negative "Skip" \
+      "Install lazydocker? A terminal UI for the Podman containers."; then
+      lazydocker=1
+    else
+      lazydocker=0
+    fi
+  else
+    lazydocker=0
+  fi
+}
+
+yes_no() { [[ $1 == 1 ]] && echo "Yes" || echo "No"; }
+
+user_form
+features_form
+
+while true; do
+  # Add manual padding since gum table -p doesn't respect padding
+  echo -e "Field,Value
+Username,$username
+Password,$(printf "%${#password}s" | tr ' ' '*')
+Full name,${full_name:-[Skipped]}
+Email address,${email_address:-[Skipped]}
+Hostname,$hostname
+Timezone,$timezone
+Keyboard,$keyboard
+Printing,$(yes_no "$printing")
+Containers,$(yes_no "$containers")
+lazydocker,$(yes_no "$lazydocker")" |
+    gum table -s "," -p | sed "s/^/${PADDING_LEFT_SPACES}/"
+
+  echo
+  if gum confirm --negative "No, change it" "Does this look right?"; then
+    break
+  else
+    keyboard_form
+    user_form
+    features_form
+  fi
+done
+
+# STEP 3: DISK
+
+get_disk_info() {
+  local device="$1"
+  local size vendor model label
+
+  # Get basic disk information
+  size=$(lsblk -dno SIZE "$device" 2>/dev/null)
+  vendor=$(lsblk -dno VENDOR "$device" 2>/dev/null | sed 's/ *$//')
+  model=$(lsblk -dno MODEL "$device" 2>/dev/null | sed 's/ *$//')
+
+  # Combine vendor and model, avoiding duplication
+  label=""
+  if [[ -n $vendor && -n $model ]]; then
+    if [[ $model == *$vendor* ]]; then
+      label="$model"
+    else
+      label="$vendor $model"
+    fi
+  elif [[ -n $model ]]; then
+    label="$model"
+  elif [[ -n $vendor ]]; then
+    label="$vendor"
+  fi
+
+  # Format display string
+  local display="$device"
+  [[ -n $size ]] && display="$display ($size)"
+  [[ -n $label ]] && display="$display - $label"
+
+  # Append compact partition summary
+  local part_summary
+  part_summary=$(lsblk -nro TYPE,NAME,FSTYPE,MOUNTPOINT "$device" 2>/dev/null | \
+    awk '$1=="part" { printf "%s%s%s", s, ($3==""?"unknown":$3), ($4==""?"":"("$4")"); s=", " }')
+  [[ -n $part_summary ]] && display+=" [$part_summary]"
+
+  echo "$display"
+}
+
+get_root_disk() {
+  local device="$1"
+  local parent
+
+  [[ -n $device ]] || return 1
+
+  # /run/archiso/bootmnt usually resolves to the boot partition, but the
+  # installer picker works with whole disks. Walk back to the parent disk so
+  # the install media itself never shows up as a wipe target.
+  device=$(readlink -f "$device" 2>/dev/null || printf "%s\n" "$device")
+
+  while true; do
+    parent=$(lsblk -dno PKNAME "$device" 2>/dev/null | tail -n1)
+    [[ -n $parent ]] || break
+    device="/dev/$parent"
+  done
+
+  if [[ $(lsblk -dno TYPE "$device" 2>/dev/null) == "disk" ]]; then
+    printf "%s\n" "$device"
+  fi
+}
+
+# ── Dual-boot detection ──────────────────────────────────────────────────
+# Floor for an alongside install. plans/dual-boot.md sets 20 GiB as the
+# minimum usable root; we also carve our own 1 GiB ESP out of the same region.
+MIN_DUALBOOT_MIB=$((20 * 1024))
+DUALBOOT_ESP_MIB=1024
+
+# GPT type GUID that marks an EFI System Partition.
+ESP_TYPE_GUID="c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+
+# Print the first existing ESP on $1, or nothing.
+find_existing_esp() {
+  lsblk -rnpo PATH,PARTTYPE "$1" 2>/dev/null |
+    awk -v g="$ESP_TYPE_GUID" 'tolower($2) == g { print $1; exit }'
+}
+
+# Print "<start_mib> <end_mib> <size_mib>" for the largest free region on $1.
+# `parted -ms ... print free` emits free regions as `<n>:<start>:<end>:<size>:free;`.
+largest_free_region() {
+  parted -ms "$1" unit MiB print free 2>/dev/null |
+    awk -F: '$5 == "free;" {
+               s = $2; e = $3; z = $4
+               gsub(/MiB/, "", s); gsub(/MiB/, "", e); gsub(/MiB/, "", z)
+               if (z + 0 > best + 0) { best = z + 0; bs = s + 0; be = e + 0 }
+             }
+             END { if (best + 0 > 0) printf "%d %d %d\n", bs, be, best }'
+}
+
+# Labels written by prepare_dualboot_target in .automated_script.sh. A disk
+# carrying both is a previous Swarmarchy install we can reuse in place.
+SWARM_ESP_LABEL="SWARMBOOT"
+SWARM_ROOT_LABEL="swarmarchy"
+
+# Print "<esp> <root>" when a previous Swarmarchy install is present on $1.
+find_previous_swarmarchy() {
+  local disk="$1" esp root
+  esp=$(lsblk -rnpo PATH,LABEL "$disk" 2>/dev/null | awk -v l="$SWARM_ESP_LABEL"  '$2==l {print $1; exit}')
+  root=$(lsblk -rnpo PATH,LABEL "$disk" 2>/dev/null | awk -v l="$SWARM_ROOT_LABEL" '$2==l {print $1; exit}')
+  [[ -n $esp && -n $root ]] && printf '%s %s\n' "$esp" "$root"
+}
+
+# True when $1 can host an alongside install. We give Swarmarchy its OWN ESP
+# rather than sharing the one Windows uses, so the only requirement is enough
+# contiguous free space for that ESP plus a usable root. An existing ESP is a
+# good signal another OS lives here, but it is not required.
+dualboot_possible() {
+  local disk="$1" region
+  region=$(largest_free_region "$disk")
+  [[ -n $region ]] || return 1
+  (( $(awk '{ print $3 }' <<<"$region") >= MIN_DUALBOOT_MIB + DUALBOOT_ESP_MIB ))
+}
+
+disk_form() {
+  step "Let's select where to install Swarmarchy..."
+
+  # Don't offer the install media as an option (Arch ISO mounts it here)
+  local boot_source
+  local exclude_disk
+  boot_source=$(findmnt -no SOURCE /run/archiso/bootmnt 2>/dev/null || true)
+  exclude_disk=$(get_root_disk "$boot_source")
+
+  # List all installable disks, excluding the boot device if present
+  local available_disks
+  available_disks=$(
+    lsblk -dpno NAME,TYPE |
+      awk '$2=="disk"{print $1}' |
+      grep -E '/dev/(sd|hd|vd|nvme|mmcblk|xv)' |
+      { if [[ -n "$exclude_disk" ]]; then grep -Fvx "$exclude_disk"; else cat; fi; }
+  )
+
+  # Get available disks and format them with info
+  local disk_options=""
+  while IFS= read -r device; do
+    if [[ -n "$device" ]]; then
+      disk_info=$(get_disk_info "$device")
+      disk_options="$disk_options$disk_info"$'\n'
+    fi
+  done <<<"$available_disks"
+
+  selected_display=$(echo "$disk_options" | gum choose --header "Select install disk") || abort
+  disk=$(echo "$selected_display" | awk '{print $1}')
+}
+
+disk_form
+
+confirm_disk_overwrite() {
+  local mode="encrypted"
+  local affirmative confirm_status part partitions
+
+  # Spell out what dies, the way confirm_reuse_previous does. A whole-disk wipe
+  # is the one path that takes every other operating system with it, so naming
+  # the partitions is more use here than anywhere else.
+  partitions=$(
+    lsblk -rnpo PATH,TYPE,SIZE,FSTYPE,LABEL "$disk" 2>/dev/null |
+      awk '$2=="part" {
+        printf "%s  %-7s %-6s %s\n", $1, $3, ($4==""?"-":$4), ($5==""?"":"["$5"]")
+      }'
+  )
+
+  while true; do
+    clear_logo
+    echo
+    gum style "Everything will be overwritten. There is no recovery possible."
+    echo
+
+    if [[ -n $partitions ]]; then
+      gum style --foreground 1 "DESTROYED -- the whole of ${disk}, including every other operating system on it:"
+      while read -r part; do
+        [[ -n $part ]] && gum style --foreground 1 "  $part"
+      done <<<"$partitions"
+    else
+      gum style --foreground 8 "${disk} has no partitions on it."
+    fi
+
+    if [[ $mode == "encrypted" ]]; then
+      gum style --foreground 8 "Press Ctrl+C for unencrypted install."
+      affirmative="Yes, install"
+    else
+      affirmative="Yes, install without encryption"
+    fi
+
+    echo
+    gum confirm --affirmative "$affirmative" --negative "No, change it" "Confirm overwriting ${disk}"
+    confirm_status=$?
+
+    case $confirm_status in
+      0)
+        [[ $mode == "encrypted" ]] && encrypt_installation=true || encrypt_installation=false
+        return 0
+        ;;
+      1)
+        return 1
+        ;;
+      130)
+        [[ $mode == "encrypted" ]] && mode="unencrypted" || mode="encrypted"
+        ;;
+      *)
+        abort
+        ;;
+    esac
+  done
+}
+
+install_mode_form() {
+  install_mode="erase"
+  dualboot_reuse_esp=""
+  dualboot_reuse_root=""
+  dualboot_esp=""
+  dualboot_free_start_mib=""
+  dualboot_free_size_mib=""
+
+  # A previous Swarmarchy install can be reinstalled over in place, without
+  # touching the partition table at all.
+  local prev
+  prev=$(find_previous_swarmarchy "$disk")
+  if [[ -n $prev ]]; then
+    read -r dualboot_reuse_esp dualboot_reuse_root <<<"$prev"
+    if confirm_reuse_previous; then
+      install_mode="reuse"
+      return 0
+    fi
+  fi
+
+  # Nothing to preserve, or nowhere to put us -- only a full wipe is on offer.
+  dualboot_possible "$disk" || return 0
+
+  local region choice
+  region=$(largest_free_region "$disk")
+  read -r dualboot_free_start_mib _ dualboot_free_size_mib <<<"$region"
+  # Recorded only so the confirmation screen can say what else is on the disk.
+  dualboot_esp=$(find_existing_esp "$disk")
+
+  step "${disk} already has an operating system on it."
+
+  choice=$(
+    printf '%s\n%s\n' \
+      "Install alongside it, into the $((dualboot_free_size_mib / 1024))G of free space" \
+      "Erase the whole disk and install fresh" |
+      gum choose --header "How should Swarmarchy be installed?"
+  ) || abort
+
+  [[ $choice == Install* ]] && install_mode="dualboot"
+  return 0
+}
+
+confirm_reuse_previous() {
+  # Spell out exactly which partitions die and which survive. The whole point is
+  # that the user can see Swarmarchy is being replaced and their other OS is not.
+  local other affirmative confirm_status
+  local mode="${mode:-encrypted}"
+  clear_logo
+  echo
+  gum style "An existing Swarmarchy install was found on ${disk}."
+  echo
+  gum style --foreground 1 "REFORMATTED (everything on them is lost):"
+  gum style --foreground 1 "  ${dualboot_reuse_esp}  [${SWARM_ESP_LABEL}]   Swarmarchy boot partition"
+  gum style --foreground 1 "  ${dualboot_reuse_root}  [${SWARM_ROOT_LABEL}]  Swarmarchy root partition"
+  echo
+  gum style --foreground 2 "LEFT ALONE (untouched, including all data):"
+  while read -r other; do
+    [[ -n $other ]] && gum style --foreground 2 "  $other"
+  done < <(
+    lsblk -rnpo PATH,TYPE,SIZE,FSTYPE,LABEL "$disk" 2>/dev/null |
+      awk -v el="$SWARM_ESP_LABEL" -v rl="$SWARM_ROOT_LABEL" '
+        $2=="part" && $5!=el && $5!=rl {
+          printf "%s  %-7s %-6s %s\n", $1, $3, ($4==""?"-":$4), ($5==""?"":"["$5"]")
+        }'
+  )
+  echo
+  gum style --foreground 8 "The partition table is not modified."
+  if [[ $mode == "encrypted" ]]; then
+    gum style --foreground 8 "The Swarmarchy root is encrypted with LUKS; your login password unlocks it at boot."
+    gum style --foreground 8 "Press Ctrl+C for unencrypted install."
+    affirmative="Yes, reinstall over Swarmarchy"
+  else
+    affirmative="Yes, reinstall without encryption"
+  fi
+  echo
+
+  gum confirm --affirmative "$affirmative" --negative "No, show other options" \
+    "Reinstall Swarmarchy onto ${dualboot_reuse_root}?"
+  confirm_status=$?
+
+  case $confirm_status in
+    0)
+      [[ $mode == "encrypted" ]] && encrypt_installation=true || encrypt_installation=false
+      return 0
+      ;;
+    1) return 1 ;;
+    130)
+      [[ $mode == "encrypted" ]] && mode="unencrypted" || mode="encrypted"
+      confirm_reuse_previous
+      ;;
+    *) abort ;;
+  esac
+}
+
+confirm_dualboot() {
+  local mode="encrypted" affirmative confirm_status
+
+  while true; do
+    clear_logo
+    echo
+    gum style "Installing alongside your existing system."
+    echo
+    gum style --foreground 8 "Swarmarchy gets:  ${dualboot_free_size_mib}M of free space on ${disk}"
+    gum style --foreground 8 "                  (${DUALBOOT_ESP_MIB}M boot partition + the rest as root)"
+    gum style --foreground 8 "Untouched:        every existing partition, including ${dualboot_esp:-the existing boot partition}"
+    echo
+    if [[ $mode == "encrypted" ]]; then
+      gum style --foreground 8 "The Swarmarchy root is encrypted with LUKS; your login password unlocks it at boot."
+      gum style --foreground 8 "Only the new root is encrypted -- the shared boot partition and Windows are untouched."
+      gum style --foreground 8 "Press Ctrl+C for unencrypted install."
+      affirmative="Yes, install alongside"
+    else
+      affirmative="Yes, install without encryption"
+    fi
+    echo
+
+    gum confirm --affirmative "$affirmative" --negative "No, change it" \
+      "Install into the free space on ${disk}?"
+    confirm_status=$?
+
+    case $confirm_status in
+      0)
+        [[ $mode == "encrypted" ]] && encrypt_installation=true || encrypt_installation=false
+        return 0
+        ;;
+      1) return 1 ;;
+      130) [[ $mode == "encrypted" ]] && mode="unencrypted" || mode="encrypted" ;;
+      *) abort ;;
+    esac
+  done
+}
+
+# Each confirmation sets this for itself: confirm_disk_overwrite (wipe),
+# confirm_dualboot (alongside) and confirm_reuse_previous (reinstall over an
+# existing Swarmarchy). All three default to encrypted, with Ctrl+C to opt out.
+encrypt_installation=false
+
+while true; do
+  install_mode_form
+
+  if [[ $install_mode == "reuse" ]]; then
+    break
+  elif [[ $install_mode == "dualboot" ]]; then
+    confirm_dualboot && break
+  else
+    confirm_disk_overwrite && break
+  fi
+
+  disk_form
+done
+
+clear
+
+# Save user full name and email address, so the autostart can
+# set them as SWARMARCHY_USER_NAME and SWARMARCHY_USER_EMAIL
+echo "$full_name" >user_full_name.txt
+echo "$email_address" >user_email_address.txt
+
+# Optional-feature answers, read back by chroot_bash in .automated_script.sh and
+# exported as SWARMARCHY_PRINTING / _CONTAINERS / _LAZYDOCKER so the chroot phase's
+# preflight scripts skip their prompts.
+echo "$printing" >user_printing.txt
+echo "$containers" >user_containers.txt
+echo "$lazydocker" >user_lazydocker.txt
+
+# Escape username and password for safe inclusion
+password_escaped=$(echo -n "$password" | jq -Rsa)
+password_hash_escaped=$(echo -n "$password_hash" | jq -Rsa)
+username_escaped=$(echo -n "$username" | jq -Rsa)
+
+# Only the wipe path lets archinstall do the encrypting. The alongside path runs
+# with pre_mounted_config, where Step 5.2 has already LUKS-formatted and opened the
+# root itself, so archinstall must not be handed an encryption password it might
+# act on -- it gets the passphrase through user_luks_password.txt instead.
+if [[ $encrypt_installation == true && $install_mode == "erase" ]]; then
+  credentials_encryption_line="    \"encryption_password\": $password_escaped,"
+else
+  credentials_encryption_line=""
+fi
+
+cat <<-_EOF_ >user_credentials.json
+{
+$credentials_encryption_line
+    "root_enc_password": $password_hash_escaped,
+    "users": [
+        {
+            "enc_password": $password_hash_escaped,
+            "groups": [],
+            "sudo": true,
+            "username": $username_escaped
+        }
+    ]
+}
+_EOF_
+
+printf '%s\n' "$encrypt_installation" >user_encrypt_installation.txt
+
+# The alongside path does its own cryptsetup, so it needs the passphrase in the
+# clear. Root-only, on the live ISO's tmpfs, and shredded by Step 5.2 as soon as
+# the volume is open. printf, not echo, so no trailing newline reaches luksFormat.
+if [[ $encrypt_installation == true && $install_mode != "erase" ]]; then
+  (umask 077; printf '%s' "$password" >user_luks_password.txt)
+fi
+
+# Hand the chosen mode (and, for an alongside install, the target geometry) to
+# .automated_script.sh. pre_mounted_config expects a ready tree, so Step 5.2
+# does the partitioning/mkfs/mount itself using these values.
+printf '%s\n' "$install_mode" >user_install_mode.txt
+
+if [[ $install_mode == "reuse" ]]; then
+  cat >user_dualboot.env <<EOF
+DUALBOOT_DISK=$disk
+DUALBOOT_REUSE_ESP=$dualboot_reuse_esp
+DUALBOOT_REUSE_ROOT=$dualboot_reuse_root
+EOF
+elif [[ $install_mode == "dualboot" ]]; then
+  cat >user_dualboot.env <<EOF
+DUALBOOT_DISK=$disk
+DUALBOOT_ESP_MIB=$DUALBOOT_ESP_MIB
+DUALBOOT_FREE_START_MIB=$dualboot_free_start_mib
+DUALBOOT_FREE_SIZE_MIB=$dualboot_free_size_mib
+DUALBOOT_OTHER_ESP=$dualboot_esp
+EOF
+else
+  rm -f user_dualboot.env
+fi
+
+# Setup partition layout
+disk_size=$(lsblk -bdno SIZE "$disk")
+mib=$((1024 * 1024))
+gib=$((mib * 1024))
+disk_size_in_mib=$((disk_size / mib * mib)) # Rounds to nearest MiB
+
+gpt_backup_reserve=$((mib))
+boot_partition_start=$((mib))
+boot_partition_size=$((2 * gib))
+
+main_partition_start=$((boot_partition_size + boot_partition_start))
+main_partition_size=$((disk_size_in_mib - main_partition_start - gpt_backup_reserve))
+
+# Detect T2 Mac and set appropriate kernel
+if lspci -nn 2>/dev/null | grep -q "106b:180[12]"; then
+  kernel_choice="linux-t2"
+else
+  kernel_choice="linux"
+fi
+
+if [[ $encrypt_installation == true ]]; then
+  disk_encryption_config=$(cat <<-_EOF_
+,
+        "disk_encryption": {
+            "encryption_type": "luks",
+            "lvm_volumes": [],
+            "iter_time": 2000,
+            "partitions": [ "8c2c2b92-1070-455d-b76a-56263bab24aa" ],
+            "encryption_password": $password_escaped
+        }
+_EOF_
+)
+else
+  disk_encryption_config=""
+fi
+
+# Assemble disk_config. The wipe path keeps archinstall's default_layout (it
+# partitions the disk itself). The alongside path uses pre_mounted_config, where
+# archinstall skips mount_ordered_layout() entirely and adopts whatever tree
+# .automated_script.sh has already mounted at /mnt -- verified in archinstall 4.4
+# scripts/guided.py:86 and lib/models/device.py:133.
+if [[ $install_mode == "dualboot" || $install_mode == "reuse" ]]; then
+  # "No bootloader" is only an accepted value when archinstall is also invoked
+  # with --skip-boot (lib/models/bootloader.py:53). We install Limine ourselves
+  # into its own ESP subdirectory so the shared Windows ESP is never rewritten.
+  bootloader_choice="No bootloader"
+  disk_config_json=$(cat <<-_EOF_
+{
+        "config_type": "pre_mounted_config",
+        "mountpoint": "/mnt"
+    }
+_EOF_
+  )
+else
+  bootloader_choice="Limine"
+  disk_config_json=$(cat <<-_EOF_
+{
+        "btrfs_options": { 
+          "snapshot_config": {
+            "type": "Snapper"
+          }
+        },
+        "config_type": "default_layout",
+        "device_modifications": [
+            {
+                "device": "$disk",
+                "partitions": [
+                    {
+                        "btrfs": [],
+                        "dev_path": null,
+                        "flags": [ "boot", "esp" ],
+                        "fs_type": "fat32",
+                        "mount_options": [],
+                        "mountpoint": "/boot",
+                        "obj_id": "ea21d3f2-82bb-49cc-ab5d-6f81ae94e18d",
+                        "size": {
+                            "sector_size": { "unit": "B", "value": 512 },
+                            "unit": "B",
+                            "value": $boot_partition_size
+                        },
+                        "start": {
+                            "sector_size": { "unit": "B", "value": 512 },
+                            "unit": "B",
+                            "value": $boot_partition_start
+                        },
+                        "status": "create",
+                        "type": "primary"
+                    },
+                    {
+                        "btrfs": [
+                            { "mountpoint": "/", "name": "@" },
+                            { "mountpoint": "/home", "name": "@home" },
+                            { "mountpoint": "/var/log", "name": "@log" },
+                            { "mountpoint": "/var/cache/pacman/pkg", "name": "@pkg" }
+                        ],
+                        "dev_path": null,
+                        "flags": [],
+                        "fs_type": "btrfs",
+                        "mount_options": [ "compress=zstd" ],
+                        "mountpoint": null,
+                        "obj_id": "8c2c2b92-1070-455d-b76a-56263bab24aa",
+                        "size": {
+                            "sector_size": { "unit": "B", "value": 512 },
+                            "unit": "B",
+                            "value": $main_partition_size
+                        },
+                        "start": {
+                            "sector_size": { "unit": "B", "value": 512 },
+                            "unit": "B",
+                            "value": $main_partition_start
+                        },
+                        "status": "create",
+                        "type": "primary"
+                    }
+                ],
+                "wipe": true
+            }
+        ]$disk_encryption_config
+    }
+_EOF_
+  )
+fi
+
+# network_config MUST be "iwd", not "iso".
+#
+# "iso" calls copy_iso_network_config(enable_services=True), which copies archiso's
+# /etc/systemd/network/20-wlan.network into the target and enables systemd-networkd.
+# That file matches the wireless interface and runs its own DHCP, while iwd also
+# authenticates -- a hybrid stack (networkd addressing + iwd auth). On the X1E80100
+# Yoga Slim 7x that reliably produced USB enumeration failures (-71/-62) on a USB-C
+# dock/KVM, verified by re-enabling networkd and watching the errors return.
+#
+# "iwd" is archinstall's supported standalone-iwd mode (NicType.IWD, present since
+# archinstall 4.4). It writes /etc/iwd/main.conf with EnableNetworkConfiguration=true
+# + NameResolvingService=systemd -- byte-identical to system/etc/iwd/main.conf in the
+# swarmarchy repo -- and writes only 20-wired.network (Type=ether), so networkd never
+# touches the wireless interface.
+#
+# Note archinstall enables systemd-networkd in EVERY mode except NetworkManager, so
+# install/config/hardware/basics.sh in the swarmarchy repo still disables it after the
+# fact. That remains the backstop; this setting removes the root cause.
+cat <<-_EOF_ >user_configuration.json
+{
+    "app_config": null,
+    "archinstall-language": "English",
+    "auth_config": {},
+    "audio_config": { "audio": "pipewire" },
+    "bootloader": "$bootloader_choice",
+    "custom_commands": [],
+    "disk_config": $disk_config_json,
+    "hostname": "$hostname",
+    "kernels": [ "$kernel_choice" ],
+    "network_config": { "type": "iwd" },
+    "ntp": true,
+    "parallel_downloads": 8,
+    "script": null,
+    "services": [],
+    "swap": true,
+    "timezone": "$timezone",
+    "locale_config": {
+        "kb_layout": "$keyboard",
+        "sys_enc": "UTF-8",
+        "sys_lang": "en_US.UTF-8"
+    },
+    "mirror_config": {
+        "custom_repositories": [],
+        "custom_servers": [
+            {"url": "http://mirror.archlinuxarm.org/\$arch/\$repo"}
+        ],
+        "mirror_regions": {},
+        "optional_repositories": []
+    },
+    "packages": [
+        "base-devel",
+        "git",
+        "archlinuxarm-keyring",
+        "snapper"
+    ],
+    "profile_config": {
+        "gfx_driver": null,
+        "greeter": null,
+        "profile": {}
+    },
+    "version": "3.0.9"
+}
+_EOF_
+
+if [[ $1 == "dry" ]]; then
+  echo -e "User Configuration:"
+  cat user_configuration.json
+
+  echo -e "\n\nUser Credentials:"
+  cat user_credentials.json
+
+  echo -e "\n\nUser Full Name:"
+  cat user_full_name.txt
+
+  echo -e "\nUser Email Address:"
+  cat user_email_address.txt
+
+  echo -e "\nDisk Encryption:"
+  cat user_encrypt_installation.txt
+
+  echo -e "\nInstall Mode:"
+  cat user_install_mode.txt
+
+  echo -e "\nOptional features (printing/containers/lazydocker):"
+  cat user_printing.txt user_containers.txt user_lazydocker.txt
+
+  if [[ -f user_dualboot.env ]]; then
+    echo -e "\nDual-boot Target:"
+    cat user_dualboot.env
+  fi
+
+  rm -f user_luks_password.txt user_configuration.json user_credentials.json user_full_name.txt user_email_address.txt user_encrypt_installation.txt user_install_mode.txt user_dualboot.env user_printing.txt user_containers.txt user_lazydocker.txt
+fi

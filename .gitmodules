@@ -1,0 +1,4 @@
+[submodule "archiso"]
+	path = iso/archiso
+  url = https://gitlab.archlinux.org/archlinux/archiso.git
+  branch = main

@@ -1,0 +1,30 @@
+# Packages for the ISO's live environment + the base target install.
+# (build-iso.sh parses only the first token, so inline '# notes' are fine.)
+
+base               # core Arch base meta-package
+base-devel         # compilers/make — needed to build AUR packages on first boot
+linux-aarch64      # the live + install kernel (generic ARM; swap for a Snapdragon-X kernel)
+# Firmware: explicit splits, not the `linux-firmware` meta (12 deps, 1.2 GiB, ~795 MiB
+# of it for hardware this board cannot have). Matches swarmarchy-other.packages.
+linux-firmware-atheros  # REQUIRED: Wi-Fi (WCN785x via ath12k_wifi7_pci) + Bluetooth (qca/)
+linux-firmware-cirrus   # REQUIRED: CS35L41 speaker amps
+#                         -whence is a hard dep of both, so it arrives automatically.
+#                         -other dropped: 44.7 MiB of 3com/Adaptec/DVB/Myricom-era hardware.
+# archinstall hardcodes `linux-firmware` in every install (installer.py __packages__), so the
+# offline repo must answer that name or pacstrap fails before installing anything. It does so
+# with this small local package (provides=linux-firmware; depends atheros, cirrus, qcom,
+# whence) instead of upstream's 1.2 GiB meta. Its recipe is the swarmarchy repo's
+# packages/swarmarchy-firmware; the [swarmarchy] package repo carries it.
+swarmarchy-firmware  # REQUIRED: stands in for the linux-firmware metapackage
+alsa-firmware      # extra sound-card firmware
+limine             # the bootloader (installed to the target disk)
+efibootmgr         # create/edit UEFI boot entries during install
+openssh            # SSH server/client (remote install or post-install access)
+pipewire           # audio in the live environment
+snapper            # set up Btrfs snapshots at install time
+btrfs-progs        # mkfs.btrfs in the live ISO + btrfs tooling on the target
+
+# Removed for aarch64:
+#   amd-ucode, intel-ucode  -> x86 CPU microcode (n/a on ARM)
+#   sof-firmware            -> Intel audio DSP firmware (n/a)
+# Generic ALARM build — package verification uses archlinuxarm-keyring; no omarchy repo.

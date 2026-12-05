@@ -1,0 +1,165 @@
+# Swarmarchy ISO build (aarch64 / Snapdragon X Elite) -- TEMPLATE, does not run here
+#
+# Copy this file into a PRIVATE repository's .github/workflows/ and put the board firmware in
+# that repository's firmware/ folder (see README.md, "Building the ISO in GitHub Actions"). It is
+# kept outside .github/workflows on purpose: the ISO bundles what must never be published -- the
+# Qualcomm board firmware and the AUR packages brave-bin and obsidian-appimage, whose licences
+# allow personal use only -- and anyone who can read a repository can download its artifacts.
+#
+# It checks out the public swarmarchy-iso for the builder and runs the same privileged Arch Linux
+# ARM container. The extras reach the build the way they do in a local swarmarchy-iso-make build,
+# through /localpkgs: build-iso.sh copies /localpkgs/firmware into the ISO and puts the
+# /localpkgs packages into its offline repo. No FIRMWARE partition is needed at install time.
+
+name: Build private ISO (aarch64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      installer_ref:
+        description: "swarmarchy layer git ref (branch/tag) cloned into the ISO"
+        required: false
+        default: "master"
+      iso_ref:
+        description: "swarmarchy-iso git ref (branch/tag) to build with"
+        required: false
+        default: "master"
+
+permissions:
+  contents: read
+
+env:
+  # Same image as swarmarchy-iso-make: the maintained aarch64 Arch Linux ARM image.
+  BUILD_IMAGE: "menci/archlinuxarm:latest"
+  SWARMARCHY_ISO_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy-iso"
+  SWARMARCHY_INSTALLER_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
+  SWARMARCHY_INSTALLER_REF: ${{ inputs.installer_ref || 'master' }}
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+
+    steps:
+      # Only firmware/ from the private repository; the rest of it has nothing to do with the build.
+      - name: Checkout firmware from this repository
+        uses: actions/checkout@v7
+        with:
+          path: private
+          sparse-checkout: |
+            /firmware/
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout swarmarchy-iso (with archiso submodule)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SWARMARCHY_ISO_REPO }}
+          ref: ${{ inputs.iso_ref || 'master' }}
+          path: swarmarchy-iso
+          submodules: recursive
+
+      # The runner guarantees only 14 GB of SSD; a build needs roughly 10-12 GB (1.5 GB offline
+      # mirror, the unpacked live root, a 2.4 GB squashfs and the ISO). Drop preinstalled
+      # toolchains this job never uses, then build on whichever disk has the most room.
+      - name: Free disk space and pick a scratch disk
+        run: |
+          set -euo pipefail
+          df -h / /mnt 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/share/swift
+          scratch_parent=/
+          if mountpoint -q /mnt; then
+            root_free=$(df --output=avail -B1 / | tail -1)
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            (( mnt_free > root_free )) && scratch_parent=/mnt
+          fi
+          scratch="${scratch_parent%/}/swarmarchy-build"
+          sudo mkdir -p "$scratch/cache" "$scratch/out" "$scratch/localpkgs"
+          sudo chown "$(id -u):$(id -g)" "$scratch/out"
+          echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
+          echo "Building in $scratch"
+          df -h / /mnt 2>/dev/null || true
+
+      # brave-bin and obsidian-appimage come prebuilt from this repository's private release,
+      # filled monthly by private-packages.yml (run it once first if the release is missing).
+      - name: Download the private packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sudo chown "$(id -u):$(id -g)" "${SCRATCH}/localpkgs"
+          gh release download private-packages -D "${SCRATCH}/localpkgs" ||
+            { echo "No private-packages release: run 'Build private packages (aarch64)' first." >&2; exit 1; }
+          ls -l "${SCRATCH}/localpkgs"
+
+      - name: Stage the board firmware
+        run: |
+          set -euo pipefail
+          sudo cp -a private/firmware "${SCRATCH}/localpkgs/firmware"
+          sudo find "${SCRATCH}/localpkgs" -maxdepth 1 -printf '%f\n'
+
+      # /var/cache holds everything large the builder writes (the copied releng profile, the
+      # offline mirror, pacman's package cache and mkarchiso's work dir), so it goes on the
+      # scratch disk instead of the container's overlay on /.
+      - name: Build ISO in privileged Arch Linux ARM container
+        run: |
+          set -euxo pipefail
+          iso="${GITHUB_WORKSPACE}/swarmarchy-iso"
+          docker run --rm --privileged --platform linux/arm64 \
+            -e "ARCH=aarch64" \
+            -e "SWARMARCHY_INSTALLER_REPO=${SWARMARCHY_INSTALLER_REPO}" \
+            -e "SWARMARCHY_INSTALLER_REF=${SWARMARCHY_INSTALLER_REF}" \
+            -e "HOST_UID=$(id -u)" \
+            -e "HOST_GID=$(id -g)" \
+            -v "${SCRATCH}/out:/out" \
+            -v "${SCRATCH}/cache:/var/cache" \
+            -v "${SCRATCH}/localpkgs:/localpkgs:ro" \
+            -v "${iso}/archiso:/archiso:ro" \
+            -v "${iso}/builder:/builder:ro" \
+            -v "${iso}/configs:/configs:ro" \
+            "${BUILD_IMAGE}" \
+            /builder/build-iso.sh
+
+      - name: Disk usage after build
+        if: always()
+        run: |
+          df -h / /mnt 2>/dev/null || true
+          sudo du -sh "${SCRATCH}/cache" "${SCRATCH}/out" 2>/dev/null || true
+
+      # Same naming as swarmarchy-iso-make: <mkarchiso name>-<layer ref>.iso.
+      - name: Name the ISO after the layer ref and checksum it
+        run: |
+          set -euo pipefail
+          cd "${SCRATCH}/out"
+          iso=$(ls -t ./*.iso | head -n1)
+          iso="${iso#./}"
+          named="${iso%.iso}-${SWARMARCHY_INSTALLER_REF//\//-}.iso"
+          mv "$iso" "$named"
+          sha256sum "$named" >"$named.sha256"
+          echo "ISO_FILE=${SCRATCH}/out/$named" >>"$GITHUB_ENV"
+          ls -lh
+          cat "$named.sha256"
+
+      # archive: false uploads the file as-is, so the download is the .iso itself, not a .zip.
+      # It takes exactly one file per upload, hence two steps; each artifact is named after its
+      # file. overwrite: re-running the job in the same run reuses those names.
+      # retention-days: 1 is the shortest GitHub allows (whole days only); the files are
+      # downloadable as soon as the run finishes.
+      - name: Upload ISO
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ISO_FILE }}
+          archive: false
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload ISO checksum
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.ISO_FILE }}.sha256
+          archive: false
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
