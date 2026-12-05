@@ -25,7 +25,6 @@ use_swarmarchy_helpers() {
   export SWARMARCHY_PATH="/root/swarmarchy"
   export SWARMARCHY_INSTALL="/root/swarmarchy/install"
   export SWARMARCHY_INSTALL_LOG_FILE="/var/log/swarmarchy-install.log"
-  export SWARMARCHY_MIRROR="$(cat /root/swarmarchy_mirror)"
   source /root/swarmarchy/install/helpers/all.sh
 }
 
@@ -749,7 +748,6 @@ chroot_bash() {
     SWARMARCHY_PRINTING="$(read_answer user_printing.txt)" \
     SWARMARCHY_CONTAINERS="$(read_answer user_containers.txt)" \
     SWARMARCHY_LAZYDOCKER="$(read_answer user_lazydocker.txt)" \
-    SWARMARCHY_MIRROR="$SWARMARCHY_MIRROR" \
     USER="$SWARMARCHY_USER" \
     HOME="/home/$SWARMARCHY_USER" \
     /bin/bash "$@"

@@ -17,16 +17,13 @@ while [[ $# -gt 0 ]]; do
     ;;
   --local-source)
     LOCAL_SOURCE=1
-    SWARMARCHY_MIRROR=edge
     shift
     ;;
   --dev)
     SWARMARCHY_INSTALLER_REF=dev
-    SWARMARCHY_MIRROR=edge
     shift
     ;;
   --rc)
-    SWARMARCHY_MIRROR=rc
     SWARMARCHY_INSTALLER_REF=rc
     shift
     ;;
@@ -62,7 +59,6 @@ mkdir -p "$BUILD_RELEASE_PATH"
 
 SWARMARCHY_INSTALLER_REPO="${SWARMARCHY_INSTALLER_REPO:-RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy}"
 SWARMARCHY_INSTALLER_REF="${SWARMARCHY_INSTALLER_REF:-master}"
-SWARMARCHY_MIRROR="${SWARMARCHY_MIRROR:-stable}"
 ARCH="${ARCH:-aarch64}"
 
 # The base container the builder runs inside must match the target arch: the official
@@ -82,7 +78,6 @@ DOCKER_ARGS=(
   -e "ARCH=$ARCH"
   -e "SWARMARCHY_INSTALLER_REPO=$SWARMARCHY_INSTALLER_REPO"
   -e "SWARMARCHY_INSTALLER_REF=$SWARMARCHY_INSTALLER_REF"
-  -e "SWARMARCHY_MIRROR=$SWARMARCHY_MIRROR"
   -e "HOST_UID=$(id -u)"
   -e "HOST_GID=$(id -g)"
   -v "$BUILD_RELEASE_PATH/:/out/"

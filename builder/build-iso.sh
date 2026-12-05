@@ -82,8 +82,6 @@ cp -r /configs/* $build_cache_dir/
 # ("-k /boot/vmlinuz-linux must be readable"). Remove it so only linux-aarch64.preset runs.
 rm -f "$build_cache_dir/airootfs/etc/mkinitcpio.d/linux.preset"
 
-# Persist SWARMARCHY_MIRROR so it's available at install time
-echo "$SWARMARCHY_MIRROR" > "$build_cache_dir/airootfs/root/swarmarchy_mirror"
 
 # Setup Swarmarchy itself
 if [[ -d /swarmarchy ]]; then
@@ -181,7 +179,7 @@ all_packages+=($(strip_pkgs /builder/archinstall.packages))
 # packages whose licence forbids public redistribution (obsidian-appimage), so they ride in the
 # ISO for private use only -- NEVER upload them to the public R2 repo.
 mkdir -p /tmp/offlinedb
-pacman_online=(pacman --config /configs/pacman-online-${SWARMARCHY_MIRROR}.conf --noconfirm --disable-sandbox --dbpath /tmp/offlinedb)
+pacman_online=(pacman --config /configs/pacman-online.conf --noconfirm --disable-sandbox --dbpath /tmp/offlinedb)
 "${pacman_online[@]}" -Sy
 
 repo_packages=()
