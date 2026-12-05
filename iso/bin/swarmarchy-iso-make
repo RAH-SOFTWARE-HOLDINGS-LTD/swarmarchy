@@ -1,128 +1,112 @@
 #!/bin/bash
 
-# Abort if anything fails
+# BACKUP local build of the installer ISO. The ISO is normally built in GitHub Actions from a
+# private repository (iso/github-workflows/, see iso/README.md); use this when that is not
+# available. It runs the same builder (builder/build-iso.sh) in the same Arch Linux ARM
+# container and writes the ISO to iso/release/.
+#
+# Like the CI build, the ISO bundles what must not be published, passed in as /localpkgs:
+#   SWARMARCHY_FIRMWARE_DIR  the board firmware folder (firmware/x1e80100/LENOVO/83ED/... layout)
+#   SWARMARCHY_PRIVATE_REPO  the private GitHub repository whose "private-packages" release holds
+#                            brave-bin and obsidian-appimage (downloaded with gh)
+# The result must stay private.
+#
+# Options:
+#   --no-cache      do not reuse today's downloaded offline repo
+#   --local-source  install the layer from this checkout instead of cloning
+#                   $SWARMARCHY_INSTALLER_REPO at $SWARMARCHY_INSTALLER_REF (default master)
+
 set -e
 
-# Parse command line arguments
 NO_CACHE=""
+LOCAL_SOURCE=""
 while [[ $# -gt 0 ]]; do
   case $1 in
   --no-cache)
     NO_CACHE=1
     shift
     ;;
-  --no-boot-offer)
-    NO_BOOT_OFFER=1
-    shift
-    ;;
   --local-source)
     LOCAL_SOURCE=1
     shift
     ;;
-  --dev)
-    SWARMARCHY_INSTALLER_REF=dev
-    shift
-    ;;
-  --rc)
-    SWARMARCHY_INSTALLER_REF=rc
-    shift
-    ;;
   *)
     echo "Unknown option: $1"
-    echo "Usage: $0 [--no-cache] [--no-boot-offer] [--local-source] [--dev] [--rc]"
+    echo "Usage: $0 [--no-cache] [--local-source]"
     exit 1
     ;;
   esac
 done
 
-
-# Warn (never block) when the R2 packages or the vendored gpakosz tmux config are behind upstream.
-# Refreshing them is a manual decision; see swarmarchy-dev-upstream-check.
-upstream_check=$(command -v swarmarchy-dev-upstream-check || echo "${SWARMARCHY_REPO:-$HOME/.local/share/swarmarchy}/bin/swarmarchy-dev-upstream-check")
-if [[ -x $upstream_check ]]; then
-  echo "=== Upstream check (warning only) ==="
-  "$upstream_check" || true
-  echo "====================================="
+if [[ -z ${SWARMARCHY_FIRMWARE_DIR-} || ! -d ${SWARMARCHY_FIRMWARE_DIR-} || -z ${SWARMARCHY_PRIVATE_REPO-} ]]; then
+  echo "Set SWARMARCHY_FIRMWARE_DIR (the board firmware folder) and SWARMARCHY_PRIVATE_REPO" >&2
+  echo "(owner/name of the private repository with the private-packages release)." >&2
+  exit 1
 fi
+command -v gh >/dev/null || { echo "gh is needed to download the private packages." >&2; exit 1; }
+
+BUILD_SCRIPT="builder/build-iso.sh"
+BUILD_ROOT=$(realpath "${BASH_SOURCE[0]%/*}/..")
+REPO_ROOT=$(realpath "$BUILD_ROOT/..")
+BUILD_RELEASE_PATH="$BUILD_ROOT/release"
+mkdir -p "$BUILD_RELEASE_PATH"
+
+# Warn (never block) when the [swarmarchy] packages or the vendored tmux config are behind
+# upstream; see swarmarchy-dev-upstream-check.
+"$REPO_ROOT/bin/swarmarchy-dev-upstream-check" || true
 
 # Clear out old packages
 sudo rm -rf /var/cache/pacman/pkg/*
 
-# Ensure we have the submodule checked out
-git submodule update --init --recursive --jobs=8
+# Ensure the archiso submodule is checked out
+git -C "$REPO_ROOT" submodule update --init --recursive --jobs=8
 
-# Prepare build repo
-BUILD_SCRIPT="builder/build-iso.sh"
-BUILD_ROOT=$(realpath "${BASH_SOURCE[0]%/*}/..")
-BUILD_RELEASE_PATH="$BUILD_ROOT/release"
-mkdir -p "$BUILD_RELEASE_PATH"
+# /localpkgs: the firmware plus the private packages, as the CI build assembles it.
+LOCAL_PKGS=$(mktemp -d)
+trap 'rm -rf "$LOCAL_PKGS"' EXIT
+cp -a "$SWARMARCHY_FIRMWARE_DIR" "$LOCAL_PKGS/firmware"
+gh release download private-packages -R "$SWARMARCHY_PRIVATE_REPO" -D "$LOCAL_PKGS"
 
 SWARMARCHY_INSTALLER_REPO="${SWARMARCHY_INSTALLER_REPO:-RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy}"
 SWARMARCHY_INSTALLER_REF="${SWARMARCHY_INSTALLER_REF:-master}"
-ARCH="${ARCH:-aarch64}"
-
-# The base container the builder runs inside must match the target arch: the official
-# archlinux/archlinux image is x86_64-only (grabbing it on ARM pulls the amd64 manifest and
-# dies with "exec format error"). menci/archlinuxarm is the maintained aarch64 Arch Linux ARM
-# image (the plan's archlinuxarm/archlinuxarm doesn't exist on Docker Hub).
-case "$ARCH" in
-  aarch64) BUILD_IMAGE="menci/archlinuxarm:latest"; DOCKER_PLATFORM="linux/arm64" ;;
-  x86_64)  BUILD_IMAGE="archlinux/archlinux:latest"; DOCKER_PLATFORM="linux/amd64" ;;
-  *) echo "Unsupported ARCH: $ARCH" >&2; exit 1 ;;
-esac
 
 DOCKER_ARGS=(
   --rm
   --privileged
-  --platform "$DOCKER_PLATFORM"
-  -e "ARCH=$ARCH"
+  --platform linux/arm64
+  -e "ARCH=aarch64"
   -e "SWARMARCHY_INSTALLER_REPO=$SWARMARCHY_INSTALLER_REPO"
   -e "SWARMARCHY_INSTALLER_REF=$SWARMARCHY_INSTALLER_REF"
   -e "HOST_UID=$(id -u)"
   -e "HOST_GID=$(id -g)"
   -v "$BUILD_RELEASE_PATH/:/out/"
-  -v "$BUILD_ROOT/$BUILD_SCRIPT:/$BUILD_SCRIPT:ro"
   -v "$BUILD_ROOT/archiso:/archiso:ro"
   -v "$BUILD_ROOT/builder:/builder:ro"
   -v "$BUILD_ROOT/configs:/configs:ro"
+  -v "$LOCAL_PKGS:/localpkgs:ro"
 )
 
-# Use local source of Swarmarchy from $SWARMARCHY_PATH instead of git checkout
-if [[ -n "${LOCAL_SOURCE-}" ]]; then
-  DOCKER_ARGS+=(-v "$SWARMARCHY_PATH:/swarmarchy:ro")
+# Install the layer from this checkout instead of cloning it.
+if [[ -n $LOCAL_SOURCE ]]; then
+  DOCKER_ARGS+=(-v "$REPO_ROOT:/swarmarchy:ro")
 fi
 
-# Private prebuilt packages that must not be published (see builder/build-iso.sh)
-LOCAL_PKGS="$HOME/swarmarchy-pkgs-build/local"
-if [[ -d $LOCAL_PKGS ]]; then
-  DOCKER_ARGS+=(-v "$LOCAL_PKGS:/localpkgs:ro")
-fi
-
-# Use local pacman cache if you already have one on host to speed up repeat runs
-if [ -d "/var/cache/pacman/pkg" ]; then
+# Reuse the host's pacman cache, if any, to speed up repeat runs
+if [[ -d /var/cache/pacman/pkg ]]; then
   DOCKER_ARGS+=(-v "/var/cache/pacman/pkg:/var/cache/pacman/pkg")
 fi
 
-# Mount the build cache directory where packages are downloaded
-if [[ -z "$NO_CACHE" ]]; then
-  # using a dated dir on the host to refresh daily if building multiple times
-  BUILD_DATE=$(date +%Y-%m-%d)
-  OFFLINE_REPO_BUILD_CACHE_DIR="$HOME/.cache/swarmarchy/iso_${BUILD_DATE}/airootfs/var/cache/swarmarchy"
+# Reuse today's offline repo download unless --no-cache
+if [[ -z $NO_CACHE ]]; then
+  OFFLINE_REPO_BUILD_CACHE_DIR="$HOME/.cache/swarmarchy/iso_$(date +%Y-%m-%d)/airootfs/var/cache/swarmarchy"
   mkdir -p "$OFFLINE_REPO_BUILD_CACHE_DIR"
-  # Mount to /var/cache/airootfs/var/cache/swarmarchy since that's where repo packages go in the ISO
   DOCKER_ARGS+=(-v "$OFFLINE_REPO_BUILD_CACHE_DIR:/var/cache/airootfs/var/cache/swarmarchy")
 fi
 
-# Run the builder with assembled args
-docker run "${DOCKER_ARGS[@]}" "$BUILD_IMAGE" /$BUILD_SCRIPT
+docker run "${DOCKER_ARGS[@]}" menci/archlinuxarm:latest /$BUILD_SCRIPT
 
-# Move as install ref
+# Name the ISO after the layer ref, as the CI build does
 latest_iso=$(\ls -t "$BUILD_RELEASE_PATH"/*.iso | head -n1)
-iso_ref="${latest_iso%.*}-$SWARMARCHY_INSTALLER_REF.iso"
+iso_ref="${latest_iso%.*}-${SWARMARCHY_INSTALLER_REF//\//-}.iso"
 mv -f "$latest_iso" "$iso_ref"
-
-# Offer to boot the new build
-if [[ -z "$NO_BOOT_OFFER" ]]; then
-  echo
-  gum confirm "Boot $iso_ref?" && swarmarchy-iso-boot "$iso_ref"
-fi
+echo "Built $iso_ref"
