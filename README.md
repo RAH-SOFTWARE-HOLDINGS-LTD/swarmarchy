@@ -24,15 +24,18 @@ SWARMARCHY_INSTALLER_REPO="myuser/swarmarchy-fork" SWARMARCHY_INSTALLER_REF="som
 
 ## Building the ISO in GitHub Actions
 
-The workflow is a template in `github-workflows/build-iso.yml`, not in `.github/workflows`, so
-it never runs in this public repository: the ISO it builds bundles the Qualcomm board firmware
-and AUR packages (`brave-bin`, `obsidian-appimage`) that must not be published.
+The workflows are templates in `github-workflows/`, not in `.github/workflows`, so they never
+run in this public repository: the ISO bundles the Qualcomm board firmware and AUR packages
+(`brave-bin`, `obsidian-appimage`) that must not be published.
 
-1. In a **private** repository, copy the template to `.github/workflows/build-iso.yml`.
-2. Put the board firmware in that repository's `firmware/` folder, laid out as in
-   `~/swarmarchy-pkgs-build/local/firmware` (e.g. `firmware/x1e80100/LENOVO/83ED/*.mbn`).
-3. Run **Build private ISO (aarch64)** from its Actions tab. The `.iso` and its `.sha256`
-   download from the run page for 1 day.
+1. In a **private** repository, copy both templates (`build-iso.yml`, `private-packages.yml`)
+   to `.github/workflows/`.
+2. Put the board firmware in that repository's `firmware/` folder, e.g.
+   `firmware/x1e80100/LENOVO/83ED/*.mbn`.
+3. Run **Build private packages (aarch64)** once; it then rebuilds monthly into the
+   repository's private release `private-packages`.
+4. Run **Build private ISO (aarch64)**. The `.iso` and its `.sha256` download from the run page
+   for 1 day.
 
 ## Testing the ISO
 

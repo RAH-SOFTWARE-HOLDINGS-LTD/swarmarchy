@@ -24,10 +24,6 @@ on:
         description: "swarmarchy-iso git ref (branch/tag) to build with"
         required: false
         default: "master"
-      mirror:
-        description: "Package mirror channel (stable|rc|edge)"
-        required: false
-        default: "stable"
 
 permissions:
   contents: read
@@ -38,9 +34,6 @@ env:
   SWARMARCHY_ISO_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy-iso"
   SWARMARCHY_INSTALLER_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
   SWARMARCHY_INSTALLER_REF: ${{ inputs.installer_ref || 'master' }}
-  SWARMARCHY_MIRROR: ${{ inputs.mirror || 'stable' }}
-  # Built from the AUR on every run and bundled into the ISO's offline repo.
-  AUR_PACKAGES: "brave-bin obsidian-appimage"
 
 jobs:
   build-iso:
@@ -87,29 +80,18 @@ jobs:
           echo "Building in $scratch"
           df -h / /mnt 2>/dev/null || true
 
-      # makepkg refuses to run as root, so the packages are built by a throwaway user in the same
-      # image. DisableSandbox: pacman's download sandbox needs Landlock, which some kernels lack.
-      - name: Build the AUR packages
+      # brave-bin and obsidian-appimage come prebuilt from this repository's private release,
+      # filled monthly by private-packages.yml (run it once first if the release is missing).
+      - name: Download the private packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          set -euxo pipefail
-          docker run --rm --platform linux/arm64 \
-            -e "AUR_PACKAGES=${AUR_PACKAGES}" \
-            -v "${SCRATCH}/localpkgs:/out" \
-            "${BUILD_IMAGE}" \
-            bash -euxo pipefail -c '
-              grep -q "^DisableSandbox" /etc/pacman.conf ||
-                sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
-              pacman-key --init
-              pacman-key --populate archlinuxarm
-              pacman -Syu --noconfirm --needed base-devel git sudo
-              useradd -m builder
-              echo "builder ALL=(ALL) NOPASSWD: ALL" >/etc/sudoers.d/builder
-              chown builder /out
-              for pkg in $AUR_PACKAGES; do
-                sudo -u builder git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "/home/builder/$pkg"
-                (cd "/home/builder/$pkg" && sudo -u builder env PKGDEST=/out makepkg -s --noconfirm)
-              done
-              ls -l /out'
+          set -euo pipefail
+          sudo chown "$(id -u):$(id -g)" "${SCRATCH}/localpkgs"
+          gh release download private-packages -D "${SCRATCH}/localpkgs" ||
+            { echo "No private-packages release: run 'Build private packages (aarch64)' first." >&2; exit 1; }
+          ls -l "${SCRATCH}/localpkgs"
 
       - name: Stage the board firmware
         run: |
@@ -128,7 +110,6 @@ jobs:
             -e "ARCH=aarch64" \
             -e "SWARMARCHY_INSTALLER_REPO=${SWARMARCHY_INSTALLER_REPO}" \
             -e "SWARMARCHY_INSTALLER_REF=${SWARMARCHY_INSTALLER_REF}" \
-            -e "SWARMARCHY_MIRROR=${SWARMARCHY_MIRROR}" \
             -e "HOST_UID=$(id -u)" \
             -e "HOST_GID=$(id -g)" \
             -v "${SCRATCH}/out:/out" \
