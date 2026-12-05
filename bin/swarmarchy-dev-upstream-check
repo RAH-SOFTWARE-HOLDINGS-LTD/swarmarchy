@@ -1,12 +1,12 @@
 #!/bin/bash
 
-# swarmarchy:summary=Report stale R2 packages and the vendored gpakosz tmux config (read-only)
+# swarmarchy:summary=Report stale [swarmarchy] packages and the vendored gpakosz tmux config (read-only)
 # swarmarchy:examples=swarmarchy dev upstream-check
 
 # Read-only: compares what the ISO ships against upstream. Writes nothing, uploads nothing,
 # needs no credentials. Exit 0 = all current, 1 = something stale, 2 = a source was unreachable.
 #
-#   R2 packages  the [swarmarchy] repo in swarmarchy-iso/configs/pacman-online-stable.conf
+#   packages     the [swarmarchy] repo in swarmarchy-iso/configs/pacman-online.conf
 #                (public swarmarchy.db) vs the AUR (RPC), compared with vercmp
 #   gpakosz      config/tmux/tmux.conf vs upstream gpakosz/.tmux, pinned in config/tmux/UPSTREAM
 #
@@ -17,7 +17,7 @@ set -uo pipefail
 
 REPO=${SWARMARCHY_REPO:-$HOME/.local/share/swarmarchy}
 ISO_DIR=${SWARMARCHY_ISO_DIR:-$HOME/.local/share/swarmarchy-iso}
-PACMAN_CONF=$ISO_DIR/configs/pacman-online-stable.conf
+PACMAN_CONF=$ISO_DIR/configs/pacman-online.conf
 UPSTREAM_FILE=$REPO/config/tmux/UPSTREAM
 GPAKOSZ_REPO=https://github.com/gpakosz/.tmux
 
@@ -28,7 +28,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 check_packages() {
-  echo "R2 packages:"
+  echo "[swarmarchy] packages:"
 
   local url
   url=$(sed -n '/^\[swarmarchy\]/,/^\[/{s/^Server *= *//p}' "$PACMAN_CONF" 2>/dev/null | head -1)

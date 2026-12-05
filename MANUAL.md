@@ -283,8 +283,6 @@ Things to do by hand, in any order.
 - **Obsidian**: clone or copy your vault.
 - **Dev tools**: `mise use -g node@latest ruby@latest`. Ruby uses prebuilt binaries
   (`[settings.ruby] compile = false`).
-- **Package publishing** (only if you publish to R2): `rclone config` for a `Swarmarchy:` remote.
-  The token can't create buckets, so pass `--s3-no-check-bucket` to `rclone copy`.
 
 Your git name and email are set by the installer's prompts.
 

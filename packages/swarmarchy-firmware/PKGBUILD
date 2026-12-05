@@ -1,0 +1,29 @@
+# Maintainer: Swarmarchy
+#
+# Stands in for the `linux-firmware` metapackage on Snapdragon X laptops.
+#
+# archinstall hardcodes `linux-firmware` in every install (installer.py: __packages__ =
+# ['base', 'sudo', 'linux-firmware', 'mkinitcpio']). Upstream's metapackage pulls in 12
+# vendor splits -- intel, nvidia, amdgpu, radeon, mediatek, realtek, broadcom, ... about
+# 1.2 GiB -- for hardware a Snapdragon laptop cannot have, and does not even include qcom.
+# The ISO's offline repo carries this package instead of the real one, so
+# `pacman -S linux-firmware` resolves to it through `provides`.
+pkgname=swarmarchy-firmware
+pkgver=1
+pkgrel=1
+pkgdesc='Firmware for Snapdragon X laptops (stands in for the linux-firmware metapackage)'
+arch=('any')
+url='https://github.com/RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy-iso'
+license=('0BSD')
+depends=(
+  'linux-firmware-atheros'  # Wi-Fi (WCN785x via ath12k) + Bluetooth (qca/)
+  'linux-firmware-cirrus'   # CS35L41 speaker amps
+  'linux-firmware-qcom'     # Adreno microcode, audio topology, board DSP fallbacks
+  'linux-firmware-whence'   # licence/WHENCE files the splits depend on
+)
+provides=('linux-firmware')
+conflicts=('linux-firmware')
+
+package() {
+  :
+}

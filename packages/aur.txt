@@ -1,0 +1,22 @@
+# AUR packages published in the [swarmarchy] package repo (GitHub Release "packages-aarch64"),
+# built monthly by .github/workflows/packages.yml. One name per line. Packages of our own live
+# in packages/<name>/PKGBUILD next to this file.
+elephant
+elephant-calc
+elephant-clipboard
+elephant-desktopapplications
+elephant-files
+elephant-menus
+elephant-providerlist
+elephant-symbols
+elephant-websearch
+limine-mkinitcpio-hook
+limine-snapper-sync
+localsend-bin
+mise-bin
+ttf-ia-writer
+tzupdate
+ufw-docker
+walker
+xdg-terminal-exec
+yay
