@@ -34,9 +34,8 @@ for unit in systemd-networkd.service systemd-networkd.socket \
   sudo systemctl disable "$unit" 2>/dev/null || true
 done
 
-# The .network file that lets networkd track the wireless link — without which
-# ONLINE_STATE never leaves "offline" and timesyncd never polls — is a file now:
-# system/etc/systemd/network/25-wlan-iwd.network.
+# Clock sync. timesyncd needs no networkd .network file: networkd is disabled above,
+# and only networkd reads those files. iwd brings the link up and addresses it.
 sudo systemctl enable systemd-timesyncd.service
 
 # ─── Bluetooth ────────────────────────────────────────────────────────────────

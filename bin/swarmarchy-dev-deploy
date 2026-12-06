@@ -90,13 +90,18 @@ fi
 # ─── Read-only data ───────────────────────────────────────────────────────────
 "${SUDO[@]}" install -d "$SHARE"
 
-# install/ ships because parts of it run long after install:
-# swarmarchy-first-run sources install/first-run/, swarmarchy-refresh-applications
-# runs install/packaging/applications.sh.
+# install/ ships only the parts that run long after install: swarmarchy-first-run
+# runs install/first-run/, swarmarchy-refresh-applications runs
+# install/packaging/applications.sh. The rest only runs during the install itself, from
+# the source checkout; --delete-excluded prunes copies an older deploy left behind.
+INSTALL_FILTER=(--include='first-run/***' --include='packaging/' --include='packaging/applications.sh'
+  --exclude='*' --delete-excluded)
 SHARE_DIRS=(default themes applications install)
 for dir in "${SHARE_DIRS[@]}"; do
   [[ -d $SRC/$dir ]] || continue
-  "${SUDO[@]}" "${RSYNC[@]}" "$SRC/$dir/" "$SHARE/$dir/"
+  filter=()
+  [[ $dir == install ]] && filter=("${INSTALL_FILTER[@]}")
+  "${SUDO[@]}" "${RSYNC[@]}" "${filter[@]}" "$SRC/$dir/" "$SHARE/$dir/"
 done
 
 # rsync --delete only prunes *inside* each directory it is given, so a top-level

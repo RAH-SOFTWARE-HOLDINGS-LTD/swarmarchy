@@ -13,9 +13,3 @@ cp "$SWARMARCHY_PATH"/default/bashrc ~/.bashrc
 # Allow the user to change the branding for fastfetch
 mkdir -p ~/.config/swarmarchy/branding
 cp "$SWARMARCHY_PATH"/icon.txt ~/.config/swarmarchy/branding/about.txt
-
-# ─── Fonts ────────────────────────────────────────────────────────────────────
-# Swarmarchy logo in a font for Waybar use
-mkdir -p ~/.local/share/fonts
-cp "$SWARMARCHY_PATH"/config/swarmarchy.ttf ~/.local/share/fonts/
-fc-cache
