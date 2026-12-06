@@ -8,7 +8,8 @@
 # Like the CI build, the ISO bundles what must not be published, passed in as /localpkgs:
 #   SWARMARCHY_FIRMWARE_DIR  the board firmware folder (firmware/x1e80100/LENOVO/83ED/... layout)
 #   SWARMARCHY_PRIVATE_REPO  the private GitHub repository whose "private-packages" release holds
-#                            brave-bin and obsidian-appimage (downloaded with gh)
+#                            brave-bin and obsidian-appimage (downloaded with gh), or instead
+#   SWARMARCHY_PRIVATE_PKGS_DIR  a local folder that already holds those two packages
 # The result must stay private.
 #
 # Options:
@@ -38,12 +39,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z ${SWARMARCHY_FIRMWARE_DIR-} || ! -d ${SWARMARCHY_FIRMWARE_DIR-} || -z ${SWARMARCHY_PRIVATE_REPO-} ]]; then
-  echo "Set SWARMARCHY_FIRMWARE_DIR (the board firmware folder) and SWARMARCHY_PRIVATE_REPO" >&2
-  echo "(owner/name of the private repository with the private-packages release)." >&2
+if [[ -z ${SWARMARCHY_FIRMWARE_DIR-} || ! -d ${SWARMARCHY_FIRMWARE_DIR-} ]] ||
+  [[ -z ${SWARMARCHY_PRIVATE_REPO-} && ! -d ${SWARMARCHY_PRIVATE_PKGS_DIR-} ]]; then
+  echo "Set SWARMARCHY_FIRMWARE_DIR (the board firmware folder) and either SWARMARCHY_PRIVATE_REPO" >&2
+  echo "(owner/name of the private repository with the private-packages release) or" >&2
+  echo "SWARMARCHY_PRIVATE_PKGS_DIR (a folder holding brave-bin and obsidian-appimage)." >&2
   exit 1
 fi
-command -v gh >/dev/null || { echo "gh is needed to download the private packages." >&2; exit 1; }
+if [[ ! -d ${SWARMARCHY_PRIVATE_PKGS_DIR-} ]]; then
+  command -v gh >/dev/null || { echo "gh is needed to download the private packages." >&2; exit 1; }
+fi
 
 BUILD_SCRIPT="builder/build-iso.sh"
 BUILD_ROOT=$(realpath "${BASH_SOURCE[0]%/*}/..")
@@ -65,7 +70,11 @@ git -C "$REPO_ROOT" submodule update --init --recursive --jobs=8
 LOCAL_PKGS=$(mktemp -d)
 trap 'rm -rf "$LOCAL_PKGS"' EXIT
 cp -a "$SWARMARCHY_FIRMWARE_DIR" "$LOCAL_PKGS/firmware"
-gh release download private-packages -R "$SWARMARCHY_PRIVATE_REPO" -D "$LOCAL_PKGS"
+if [[ -d ${SWARMARCHY_PRIVATE_PKGS_DIR-} ]]; then
+  cp "$SWARMARCHY_PRIVATE_PKGS_DIR"/*.pkg.tar.* "$LOCAL_PKGS/"
+else
+  gh release download private-packages -R "$SWARMARCHY_PRIVATE_REPO" -D "$LOCAL_PKGS"
+fi
 
 SWARMARCHY_INSTALLER_REPO="${SWARMARCHY_INSTALLER_REPO:-RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy}"
 SWARMARCHY_INSTALLER_REF="${SWARMARCHY_INSTALLER_REF:-master}"
