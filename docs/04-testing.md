@@ -2,7 +2,7 @@
 
 You need a running **Sway session** to test the config + scripts. A VM is fine — none
 of this needs the real hardware (GPU accel, Wi-Fi, Bluetooth, DisplayLink, fingerprint
-are bare-metal only — those are checked on the real machine in `docs/05` Step 3).
+are bare-metal only — those are checked on the real machine).
 
 **Already have a Linux box or a usable VM? Skip to Step 3.** Otherwise build a throwaway
 aarch64 VM in **Steps 1–2**, then run the tests in **Steps 3+**.
@@ -141,8 +141,7 @@ Exit Sway with `swaymsg exit`.
 ---
 
 If Steps 3–6 pass, the **Sway conversion is sound.** The only remaining risk is hardware
-enablement on the real machine — that bare-metal checklist and the fix-it loop now live in
-**`docs/05` Step 3**.
+enablement on the real machine.
 
 ---
 

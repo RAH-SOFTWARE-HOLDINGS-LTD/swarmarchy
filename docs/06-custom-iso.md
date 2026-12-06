@@ -12,9 +12,6 @@ The setup (two workflow templates, the `firmware/` folder) is in
 - Backup when Actions is unavailable: `iso/bin/swarmarchy-iso-make` builds the same ISO locally
   into `iso/release/` (see its header for the two settings it needs).
 
-The background to how this came about (Path A/B, the old blockers) is in
-[`archive/06-custom-iso-background.md`](./archive/06-custom-iso-background.md).
-
 ---
 
 ## Flashing the USB
@@ -142,7 +139,7 @@ any existing Linux are only read, never written.
 
    Power on and tap `F12` for the Lenovo boot menu, then pick the USB entry.
 
-   - Secure Boot must be off ([`archive/05`](./archive/05-install-on-yoga.md) Step 0).
+   - Secure Boot must be off in the laptop's firmware settings.
    - No USB entry? Re-seat the stick and retry — the firmware only rescans on a cold boot.
    - A laptop in `configs/boards.tsv` boots straight to the installer, as before. Any other laptop
      stops at a GRUB menu: pick **"Swarmarchy on <your laptop>"**. The DTB name is in brackets.
@@ -234,7 +231,7 @@ any existing Linux are only read, never written.
    - When Windows has several copies of a name, it takes the newest by the manifest's
      `LastWriteUtc`, and never the NPU package's (`qcnspmcdm*`) when another copy exists.
    - Skip it and the install still finishes — you just get no DP-alt monitors, no audio and
-     software rendering until the blobs are added by hand ([`archive/05`](./archive/05-install-on-yoga.md) §"External monitors").
+     software rendering until the blobs are added by hand.
 
 10. **Run the installer**
 

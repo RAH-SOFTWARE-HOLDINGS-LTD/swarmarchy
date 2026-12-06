@@ -121,4 +121,3 @@ To build an ISO that installs Arch on a Snapdragon X Elite and boots into Sway:
 | 03 | `03-hyprland-to-sway-conversion.md` | the compositor conversion + the `bin/` script ports |
 | 04 | `04-testing.md` | Testing **in a VM** — build a throwaway VM (or skip if you already have Linux/a VM), then run the config/script tests |
 | 06 | `06-custom-iso.md` | build, flash and run the USB installer |
-| — | `archive/` | history: 02 summary of changes, 05 the manual install (Path A), 06's background, 07 the ISO build plan, the old ISO-build blockers |

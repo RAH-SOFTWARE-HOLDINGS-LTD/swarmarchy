@@ -7,7 +7,7 @@
   Linux on: these blobs are signed per model.
 
 .DESCRIPTION
-  Implements docs/05-install-on-yoga.md, Step 0's "copy out the Qualcomm firmware" bullet.
+  Collects the Qualcomm firmware the Swarmarchy installer needs for a board it does not bundle.
   Recursively scans C:\Windows\System32\DriverStore\FileRepository\ for the firmware and
   copies it to <Destination>\firmware\, PRESERVING each file's source subfolder so
   same-named blobs (e.g. adsp.mbn) from different driver packages don't overwrite each other.
@@ -52,7 +52,7 @@ $patterns = @('*.mbn', '*.jsn', '*dtbs.elf')
 # --- sanity checks ---
 if (-not (Test-Path -LiteralPath $Source)) { throw "Source not found: $Source" }
 if (-not (Test-Path -LiteralPath $Destination)) {
-    throw "Destination not found: $Destination  (is the USB plugged in and lettered? see docs/05 Troubleshooting)"
+    throw "Destination not found: $Destination  (is the USB plugged in and lettered?)"
 }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -115,4 +115,4 @@ $found | Group-Object { $_.Extension.ToLower() } | Sort-Object Name |
     ForEach-Object { Write-Host ("  {0,-6} {1}" -f $_.Name, $_.Count) }
 Write-Host ("Manifest: {0}" -f (Join-Path $destRoot 'MANIFEST.csv')) -ForegroundColor DarkGray
 Write-Host ""
-Write-Host "Next: on Linux these go under /lib/firmware/qcom/... -- see docs/05 Step 1 for the exact layout." -ForegroundColor DarkGray
+Write-Host "Next: attach this firmware/ folder while running the Swarmarchy installer; it places each file where the board needs it." -ForegroundColor DarkGray

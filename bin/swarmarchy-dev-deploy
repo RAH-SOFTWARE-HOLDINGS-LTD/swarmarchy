@@ -120,7 +120,7 @@ if [[ -d $SHARE ]]; then
 fi
 
 if ! $DRY_RUN; then
-  for file in logo.txt icon.txt icon.png version LICENSE MANUAL.md; do
+  for file in logo.txt icon.txt LICENSE MANUAL.md; do
     [[ -f $SRC/$file ]] || continue
     "${SUDO[@]}" install -Dm644 "$SRC/$file" "$SHARE/$file"
   done

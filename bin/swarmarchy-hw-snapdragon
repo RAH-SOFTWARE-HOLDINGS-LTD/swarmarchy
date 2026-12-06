@@ -87,7 +87,7 @@ case $cmd in
       exit 0
     fi
 
-    # Fallback for systems GRUB did not boot (e.g. a manual docs/05 install): the board's own
+    # Fallback for systems GRUB did not boot (e.g. a manual install): the board's own
     # compatible string, NUL-terminated so "lenovo,thinkpad-t14s" does not also match the
     # "-oled" variant. -el2 DTBs are a different boot mode and never the answer here.
     board=$(compatibles | head -1)

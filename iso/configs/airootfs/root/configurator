@@ -303,8 +303,8 @@ get_root_disk() {
 }
 
 # ── Dual-boot detection ──────────────────────────────────────────────────
-# Floor for an alongside install. plans/dual-boot.md sets 20 GiB as the
-# minimum usable root; we also carve our own 1 GiB ESP out of the same region.
+# Floor for an alongside install: 20 GiB is the minimum usable root; we also carve our own
+# 1 GiB ESP out of the same region.
 MIN_DUALBOOT_MIB=$((20 * 1024))
 DUALBOOT_ESP_MIB=1024
 

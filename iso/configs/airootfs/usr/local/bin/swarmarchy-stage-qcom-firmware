@@ -24,7 +24,7 @@
 # The newest wins, by the LastWriteUtc column copy-qcom-firmware.ps1 writes to MANIFEST.csv;
 # without that column (older manifests) the first match in sorted path order is used. Copies
 # from the NPU package (qcnspmcdm*) are used only when no other copy exists: its
-# qccdsp8380.mbn is not the remoteproc CDSP image (docs/05 §"External monitors").
+# qccdsp8380.mbn is not the remoteproc CDSP image.
 #
 # Best-effort and NON-FATAL: on non-Snapdragon-X hardware, or when nothing is found, it logs
 # and exits 0 so the install still completes.
@@ -251,7 +251,7 @@ if (( placed_now == 0 )); then
   log "external monitors / audio / GPU accel may not work until these are placed under"
   log "  /lib/firmware/${REQUIRED[0]%/*}: ${missing[*]}"
   log "Run docs/copy-qcom-firmware.ps1 on this machine's Windows, put the firmware/ dir on a"
-  log "USB stick and reinstall -- or copy them by hand later; see docs/05 §External monitors."
+  log "USB stick and reinstall -- or copy them by hand later to the path above."
 elif (( ${#missing[@]} )); then
   log "WARNING: staged $placed_now/${#REQUIRED[@]}; not found in any source: ${missing[*]}"
 else

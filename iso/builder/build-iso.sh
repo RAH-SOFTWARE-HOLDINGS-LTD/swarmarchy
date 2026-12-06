@@ -8,8 +8,7 @@ ARCH="${ARCH:-aarch64}"
 
 # Note that these are packages installed to the Arch container used to build the ISO.
 # --disable-sandbox: the build host's kernel predates Landlock, so pacman's sandbox user
-# switch fails ("Landlock ruleset could not be applied"). Same reason the manual install
-# needed it (see swarmarchy docs/05).
+# switch fails ("Landlock ruleset could not be applied").
 PACMAN="pacman --noconfirm --disable-sandbox"
 pacman-key --init
 $PACMAN -Sy archlinux-keyring

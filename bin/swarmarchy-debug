@@ -37,7 +37,6 @@ fi
 cat > "$LOG_FILE" <<EOF
 Date: $(date)
 Hostname: $(hostname)
-Swarmarchy Version: $(cat "$SWARMARCHY_PATH/version" 2>/dev/null || echo "unknown")
 
 =========================================
 SYSTEM INFORMATION
