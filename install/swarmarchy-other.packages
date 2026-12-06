@@ -60,9 +60,3 @@ gtk4-layer-shell           # lets GTK4 apps draw bars/overlays (layer-shell surf
 # ─── GPU — Qualcomm Adreno X1-85 ───
 mesa                       # OpenGL + the "freedreno" driver for Adreno
 vulkan-freedreno           # Vulkan ("turnip") driver for the Adreno GPU; Sway renders with it (WLR_RENDERER=vulkan)
-
-# ── TODO: DisplayLink (not installed yet) ──
-# Both are AUR-only. To install them from the ISO's offline repo, add them to
-# packages/aur.txt (the [swarmarchy] release) and list them here:
-#   displaylink       # Plugable DisplayLink adapter driver
-#   evdi              # DisplayLink's kernel module (built via dkms, above)
