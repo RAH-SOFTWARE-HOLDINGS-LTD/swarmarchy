@@ -12,14 +12,16 @@ ROOT="$REPO/iso/configs/airootfs/root"
 PATH="$REPO/iso/configs/airootfs/usr/local/bin:$PATH"
 
 WORK=$(mktemp -d /tmp/dualboot-make-room.XXXXXX)
-LOOPS=()
 FAILED=0
 PASSED=0
 
 cleanup() {
   local l
   umount -R /mnt 2>/dev/null
-  for l in "${LOOPS[@]}"; do losetup -d "$l" 2>/dev/null; done
+  # Devices are recorded in a file: new_disk runs inside $(...), where an array would be lost.
+  [[ -f $WORK/loops ]] && while read -r l; do
+    losetup -d "$l" 2>/dev/null || echo "warning: could not detach $l" >&2
+  done <"$WORK/loops"
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -53,7 +55,7 @@ new_disk() {
   shift 2
   printf '%s\n' "label: gpt" "$@" | sfdisk --quiet "$img" || return 1
   loop=$(losetup -Pf --show "$img") || return 1
-  LOOPS+=("$loop")
+  echo "$loop" >>"$WORK/loops"
   udevadm settle 2>/dev/null || sleep 1
   echo "$loop"
 }
