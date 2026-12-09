@@ -126,14 +126,28 @@ firmware dir, e.g. `x1e80100/LENOVO/83ED/qcadsp8380.mbn`, so one ISO can carry s
 each only ever gets its own blobs. Loose files at the top are ignored, with a log line saying so.
 Run `swarmarchy-hw-snapdragon firmware` on a board to see the exact dir it wants.
 
-## Running the installer (boot → shrink → install)
+## Running the installer
 
-The dual-boot install, start to finish, on the Yoga. Assumes a USB already flashed with
-`swarmarchy-<date>-aarch64-master.iso`.
+Installs Swarmarchy next to Windows (or another Linux) on the same disk. Assumes a USB already
+flashed with `swarmarchy-<date>-aarch64-master.iso`.
 
-**Before you start:** the installer never shrinks anything by itself. Steps 6-9 free space for a
-first install; step 4 lets you skip them when reinstalling over an existing Swarmarchy. Windows and
-any existing Linux are only read, never written.
+### Before you start, in Windows
+
+The installer can shrink Windows for you, but only a Windows it can safely write to. Do these
+first; the installer tells you which one is missing if it refuses.
+
+- **Back up** anything you cannot lose. Shrinking moves data; a power cut midway can lose it.
+- **Turn off BitLocker / Device encryption** and wait until it reports fully decrypted:
+  Settings → Privacy & security → Device encryption, or `manage-bde -status` in an admin
+  terminal. New Windows 11 laptops often turn this on by themselves.
+- **Turn off Fast Startup:** Control Panel → Power Options → Choose what the power buttons do →
+  untick "Turn on fast startup". Then **Shut down** (not Restart). With Fast Startup on, Windows
+  hibernates instead of shutting down and its partition cannot be touched safely.
+- **Or shrink it in Windows instead:** Disk Management → right-click `C:` → Shrink Volume. The
+  installer then simply uses the free space. Windows may offer less than you asked for (files it
+  cannot move); the installer's own shrink usually gets further.
+
+### Install
 
 1. **Boot the USB**
 
@@ -144,83 +158,7 @@ any existing Linux are only read, never written.
    - A laptop in `configs/boards.tsv` boots straight to the installer, as before. Any other laptop
      stops at a GRUB menu: pick **"Swarmarchy on <your laptop>"**. The DTB name is in brackets.
 
-2. **Get a shell instead of the installer**
-
-   Press `Ctrl+Alt+F2`.
-
-   - The installer auto-runs on **tty1 only** (`.zlogin` → `.automated_script.sh`, gated on
-     `$(tty) == /dev/tty1`). Any other tty is a plain root shell.
-   - Do not do the resize on tty1 — the installer is already running there.
-
-3. **Confirm which partition is the Linux root**
-
-   ```sh
-   lsblk -f
-   ```
-
-   - Expect `nvme0n1p1` = ESP (vfat, `SYSTEM`), `nvme0n1p2` = Windows (ntfs), `nvme0n1p3` = root (ext4).
-   - **Check this every time.** Partition numbers shift when partitions are added or deleted.
-   - Nothing on `nvme0n1` is mounted right now — you booted from USB. That is what makes the
-     resize safe.
-
-4. **Already have a Swarmarchy install? Skip to step 10**
-
-   The installer detects a previous install by its partition labels (`SWARMBOOT` + `swarmarchy`)
-   and offers to reinstall onto it, reformatting only those two. Steps 6-9 are for making room the
-   *first* time.
-
-   ```sh
-   lsblk -o NAME,SIZE,FSTYPE,LABEL /dev/nvme0n1
-   ```
-
-   - Both labels present → no resizing, no deleting. Go to step 10.
-   - Neither present → carry on with step 6 to free space.
-   - The confirmation screen lists what gets reformatted and what is left alone, so you can see
-     Swarmarchy is being replaced and the other OS is not.
-
-5. **Check the filesystem**
-
-   ```sh
-   e2fsck -f /dev/nvme0n1p3
-   ```
-
-   - `resize2fs` refuses to shrink a filesystem that has not been checked.
-
-6. **Shrink the filesystem** — pick the new root size in GiB
-
-   ```sh
-   resize2fs /dev/nvme0n1p3 140G
-   ```
-
-   - Leave at least **21 GiB** free or the installer will not offer the alongside option.
-     80-120 GiB free is comfortable.
-   - **Filesystem first, partition second.** A partition smaller than its filesystem destroys data.
-
-7. **Shrink the partition to that number + 1**
-
-   ```sh
-   echo ',141G' | sfdisk -N 3 --force /dev/nvme0n1
-   ```
-
-   - The only arithmetic is **+1**. `G` means GiB in both commands, so the numbers line up.
-   - The spare GiB guarantees the partition cannot end up smaller than the filesystem. Step 8
-     reclaims it.
-   - The leading `,` means "leave the start where it is" — you never type an offset, and `sfdisk`
-     takes a size rather than an end position.
-
-8. **Grow the filesystem back and check**
-
-   ```sh
-   resize2fs /dev/nvme0n1p3
-   e2fsck -f /dev/nvme0n1p3
-   parted /dev/nvme0n1 unit GiB print free
-   ```
-
-   - Bare `resize2fs` expands to exactly the partition, removing the spare GiB.
-   - The free-space line is what the installer will offer to use.
-   - The partition keeps its UUID and number, so the existing GRUB entry still boots.
-
-9. **Stage the Qualcomm firmware (only for a board the ISO does not bundle)**
+2. **Stage the Qualcomm firmware (only for a board the ISO does not bundle)**
 
    The ISO carries the firmware of every board in the private repository's `firmware/`, so the
    Yoga needs nothing here. For another board, plug in a stick holding the `firmware/` directory
@@ -233,14 +171,50 @@ any existing Linux are only read, never written.
    - Skip it and the install still finishes — you just get no DP-alt monitors, no audio and
      software rendering until the blobs are added by hand.
 
-10. **Run the installer**
+3. **Pick the disk, then how to install**
 
-    ```sh
-    ~/.automated_script.sh
-    ```
+   The installer looks at the disk and offers only what is possible on it:
 
-    - Or switch back with `Ctrl+Alt+F1` if you have not started it there yet.
-    - Choose **"Install alongside"** when asked. The wipe option destroys Windows.
-    - It creates a 1 GiB ESP plus a Btrfs root in the free space, installs Limine to its own ESP,
-      and appends its firmware boot entry rather than taking over the boot order.
+   | Option | When it appears | What happens |
+   |---|---|---|
+   | Reinstall over Swarmarchy | A previous install is found (`SWARMBOOT` + `swarmarchy` labels) | Only those two partitions are reformatted |
+   | Install alongside into the free space | 21 GiB or more is already free | Nothing existing is touched |
+   | Make room: shrink a partition | Windows, ext4 or btrfs with room to spare | It keeps its files and shrinks; Swarmarchy goes in the space freed after it |
+   | Make room: delete a partition | ext4 or btrfs only, never Windows | Everything on it is lost |
+   | Erase the whole disk | Always | Every other operating system on the disk is lost |
 
+   - Partitions that cannot give space are listed above the menu with the reason and the fix,
+     for example "BitLocker is on" or "Fast Startup is on".
+   - **Shrinking** asks how much Swarmarchy gets: 150 GiB by default, at least 21 GiB, and never
+     so much that the other system drops below what it needs (Windows keeps 10 GiB above its
+     current use, Linux 1 GiB).
+   - The confirmation screen lists exactly what is shrunk or deleted, the old and new size, what
+     Swarmarchy gets and what is left alone. Nothing on the disk changes until you confirm and
+     the install starts.
+   - Swarmarchy gets its own 1 GiB boot partition plus a Btrfs root, installs Limine there, and
+     appends its firmware boot entry rather than taking over the boot order.
+
+4. **After the install**
+
+   - **Windows runs a disk check** the first time it starts after being shrunk. That is expected;
+     let it finish.
+   - Pick Swarmarchy or Windows from the `F12` boot menu.
+
+### Appendix: making room by hand (ext4)
+
+For when the installer will not shrink a partition you know is safe to shrink. Run these from a
+second console on the live USB (`Ctrl+Alt+F2`; the installer owns tty1), on an unmounted
+partition, then run `~/.automated_script.sh` and pick "Install alongside".
+
+```sh
+lsblk -f                                         # find the partition; numbers shift, check every time
+e2fsck -f /dev/nvme0n1p3                         # resize2fs refuses an unchecked filesystem
+resize2fs /dev/nvme0n1p3 140G                    # filesystem first...
+echo ',141G' | sfdisk -N 3 --force /dev/nvme0n1  # ...then the partition, 1 GiB larger
+resize2fs /dev/nvme0n1p3                         # grow back to exactly the partition
+e2fsck -f /dev/nvme0n1p3
+parted /dev/nvme0n1 unit GiB print free          # the free line is what the installer offers
+```
+
+- **Filesystem first, partition second.** A partition smaller than its filesystem destroys data.
+- The leading `,` keeps the partition's start; the partition keeps its UUID and number.
