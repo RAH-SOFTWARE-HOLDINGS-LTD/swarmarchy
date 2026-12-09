@@ -360,6 +360,21 @@ mount_dualboot_tree() {
 # Create the root partition inside the free region the configurator measured,
 # format it Btrfs, lay out the subvolumes and mount the whole tree at /mnt.
 # The existing ESP is mounted, never formatted -- it is shared with Windows.
+# Smallest Swarmarchy root; keep in step with MIN_DUALBOOT_MIB in the configurator.
+DUALBOOT_MIN_MIB=$((20 * 1024))
+
+# Print "<start_mib> <end_mib> <size_mib>" for the largest free region on $1. Same as
+# largest_free_region in the configurator, which runs as a separate script.
+largest_free_region() {
+  parted -ms "$1" unit MiB print free 2>/dev/null |
+    awk -F: '$5 == "free;" {
+               s = $2; e = $3; z = $4
+               gsub(/MiB/, "", s); gsub(/MiB/, "", e); gsub(/MiB/, "", z)
+               if (z + 0 > best + 0) { best = z + 0; bs = s + 0; be = e + 0 }
+             }
+             END { if (best + 0 > 0) printf "%d %d %d\n", bs, be, best }'
+}
+
 prepare_dualboot_target() {
   # shellcheck source=/dev/null
   source user_dualboot.env
@@ -382,6 +397,24 @@ prepare_dualboot_target() {
 
     mount_dualboot_tree "$esp_part" "$ROOT_FS_DEV"
     return 0
+  fi
+
+  # Make room first when the user chose to shrink or delete a partition. Nothing on the disk
+  # changes before this point, and the free region is only known once it has run.
+  if [[ -n ${DUALBOOT_SHRINK_PART:-} || -n ${DUALBOOT_DELETE_PART:-} ]]; then
+    if [[ -n ${DUALBOOT_SHRINK_PART:-} ]]; then
+      echo "Dual-boot: shrinking $DUALBOOT_SHRINK_PART to ${DUALBOOT_SHRINK_NEW_MIB}MiB"
+      swarmarchy-drive-shrink shrink "$DUALBOOT_SHRINK_PART" "$DUALBOOT_SHRINK_NEW_MIB" || return 1
+    else
+      echo "Dual-boot: deleting $DUALBOOT_DELETE_PART"
+      swarmarchy-drive-shrink delete "$DUALBOOT_DELETE_PART" || return 1
+    fi
+    partprobe "$DUALBOOT_DISK" 2>/dev/null || true
+    read -r DUALBOOT_FREE_START_MIB _ DUALBOOT_FREE_SIZE_MIB <<<"$(largest_free_region "$DUALBOOT_DISK")"
+    if [[ -z ${DUALBOOT_FREE_SIZE_MIB:-} ]] || (( DUALBOOT_FREE_SIZE_MIB < DUALBOOT_MIN_MIB + DUALBOOT_ESP_MIB )); then
+      echo "Dual-boot: only ${DUALBOOT_FREE_SIZE_MIB:-0}MiB free on $DUALBOOT_DISK after making room; stopping before creating any partition" >&2
+      return 1
+    fi
   fi
 
   local end_mib=$((DUALBOOT_FREE_START_MIB + DUALBOOT_FREE_SIZE_MIB))

@@ -464,26 +464,112 @@ install_mode_form() {
     fi
   fi
 
-  # Nothing to preserve, or nowhere to put us -- only a full wipe is on offer.
-  dualboot_possible "$disk" || return 0
+  dualboot_action=""
+  dualboot_shrink_part=""
+  dualboot_shrink_fstype=""
+  dualboot_shrink_old_mib=""
+  dualboot_shrink_new_mib=""
+  dualboot_delete_part=""
+  dualboot_delete_fstype=""
 
-  local region choice
-  region=$(largest_free_region "$disk")
-  read -r dualboot_free_start_mib _ dualboot_free_size_mib <<<"$region"
+  local need_mib=$((MIN_DUALBOOT_MIB + DUALBOOT_ESP_MIB))
+  local -a options=() actions=() refused=()
+  local region line path fstype size_mib keep_mib deletable status reason
+
+  if dualboot_possible "$disk"; then
+    region=$(largest_free_region "$disk")
+    read -r dualboot_free_start_mib _ dualboot_free_size_mib <<<"$region"
+    options+=("Install alongside it, into the $((dualboot_free_size_mib / 1024))G of free space")
+    actions+=("free")
+  fi
+
+  # Partitions that could give up space: shrink one, or delete a Linux one. The checks read
+  # every filesystem, so they take a few seconds.
+  notice "Checking which partitions can make room..." 1
+  while IFS=$'\t' read -r path fstype size_mib keep_mib deletable status reason; do
+    [[ -n $path ]] || continue
+    if [[ $status != "ok" ]]; then
+      refused+=("$path  $fstype  $((size_mib / 1024))G -- $reason")
+      continue
+    fi
+    if (( size_mib - keep_mib >= need_mib )); then
+      options+=("Make room: shrink $path ($reason, $((size_mib / 1024))G, must keep $((keep_mib / 1024))G)")
+      actions+=("shrink|$path|$fstype|$size_mib|$keep_mib")
+    else
+      refused+=("$path  $fstype  $((size_mib / 1024))G -- too full to give Swarmarchy $((need_mib / 1024))G")
+    fi
+    if [[ $deletable == "yes" ]] && (( size_mib >= need_mib )); then
+      options+=("Make room: delete $path ($reason, $((size_mib / 1024))G) and install there")
+      actions+=("delete|$path|$fstype|$size_mib")
+    fi
+  done < <(swarmarchy-drive-shrink candidates "$disk" 2>/dev/null)
+
+  # Nothing to preserve and nothing to explain -- only a full wipe is on offer.
+  (( ${#options[@]} == 0 && ${#refused[@]} == 0 )) && return 0
+
+  options+=("Erase the whole disk and install fresh")
+  actions+=("erase")
   # Recorded only so the confirmation screen can say what else is on the disk.
   dualboot_esp=$(find_existing_esp "$disk")
 
   step "${disk} already has an operating system on it."
+  if (( ${#refused[@]} > 0 )); then
+    gum style --foreground 8 "Cannot make room on these (fix it, then run the installer again):"
+    for line in "${refused[@]}"; do
+      gum style --foreground 8 "  $line"
+    done
+    echo
+  fi
 
-  choice=$(
-    printf '%s\n%s\n' \
-      "Install alongside it, into the $((dualboot_free_size_mib / 1024))G of free space" \
-      "Erase the whole disk and install fresh" |
-      gum choose --header "How should Swarmarchy be installed?"
-  ) || abort
+  local choice i action
+  choice=$(printf '%s\n' "${options[@]}" | gum choose --header "How should Swarmarchy be installed?") || abort
+  for i in "${!options[@]}"; do
+    [[ ${options[$i]} == "$choice" ]] && action=${actions[$i]}
+  done
 
-  [[ $choice == Install* ]] && install_mode="dualboot"
+  case $action in
+    free)
+      install_mode="dualboot"
+      dualboot_action="free"
+      ;;
+    shrink\|*)
+      IFS='|' read -r _ dualboot_shrink_part dualboot_shrink_fstype dualboot_shrink_old_mib keep_mib <<<"$action"
+      # Backing out of the size prompt goes back to this menu.
+      shrink_size_form "$keep_mib" || { install_mode_form; return 0; }
+      install_mode="dualboot"
+      dualboot_action="shrink"
+      ;;
+    delete\|*)
+      IFS='|' read -r _ dualboot_delete_part dualboot_delete_fstype dualboot_free_size_mib <<<"$action"
+      install_mode="dualboot"
+      dualboot_action="delete"
+      ;;
+  esac
   return 0
+}
+
+# Ask how much of the chosen partition Swarmarchy gets. Sets dualboot_shrink_new_mib (the
+# partition's new size) and dualboot_free_size_mib (what Swarmarchy gets). Returns 1 to fall
+# back to a whole-disk wipe when the user backs out.
+shrink_size_form() {
+  local keep_mib="$1" min_gib max_gib want_gib default_gib
+  min_gib=$(( (MIN_DUALBOOT_MIB + DUALBOOT_ESP_MIB) / 1024 ))
+  max_gib=$(( (dualboot_shrink_old_mib - keep_mib) / 1024 ))
+  default_gib=$(( max_gib < 150 ? max_gib : 150 ))
+
+  while true; do
+    step "How much space should Swarmarchy get from ${dualboot_shrink_part}?"
+    gum style --foreground 8 "${dualboot_shrink_part} is $((dualboot_shrink_old_mib / 1024))G and must keep at least $((keep_mib / 1024))G."
+    gum style --foreground 8 "Swarmarchy can have ${min_gib}G to ${max_gib}G."
+    echo
+    want_gib=$(gum input --value "$default_gib" --prompt.foreground="#845DF9" --prompt "Size in GiB> ") || return 1
+    if [[ $want_gib =~ ^[0-9]+$ ]] && (( want_gib >= min_gib && want_gib <= max_gib )); then
+      dualboot_free_size_mib=$((want_gib * 1024))
+      dualboot_shrink_new_mib=$((dualboot_shrink_old_mib - dualboot_free_size_mib))
+      return 0
+    fi
+    notice "Pick a whole number from ${min_gib} to ${max_gib}" 2
+  done
 }
 
 confirm_reuse_previous() {
@@ -546,9 +632,25 @@ confirm_dualboot() {
     echo
     gum style "Installing alongside your existing system."
     echo
-    gum style --foreground 8 "Swarmarchy gets:  ${dualboot_free_size_mib}M of free space on ${disk}"
-    gum style --foreground 8 "                  (${DUALBOOT_ESP_MIB}M boot partition + the rest as root)"
-    gum style --foreground 8 "Untouched:        every existing partition, including ${dualboot_esp:-the existing boot partition}"
+    case $dualboot_action in
+      shrink)
+        gum style --foreground 3 "SHRUNK (its files are kept):"
+        gum style --foreground 3 "  ${dualboot_shrink_part}  ${dualboot_shrink_fstype}  $((dualboot_shrink_old_mib / 1024))G -> $((dualboot_shrink_new_mib / 1024))G"
+        if [[ $dualboot_shrink_fstype == "ntfs" ]]; then
+          gum style --foreground 8 "  Windows runs a disk check the first time it starts afterwards. Let it finish."
+        fi
+        ;;
+      delete)
+        gum style --foreground 1 "DELETED (everything on it is lost):"
+        gum style --foreground 1 "  ${dualboot_delete_part}  ${dualboot_delete_fstype}  $((dualboot_free_size_mib / 1024))G"
+        ;;
+    esac
+    gum style --foreground 2 "NEW for Swarmarchy:  $((dualboot_free_size_mib / 1024))G (${DUALBOOT_ESP_MIB}M boot partition + the rest as root)"
+    gum style --foreground 8 "Untouched:           every other partition, including ${dualboot_esp:-the existing boot partition}"
+    if [[ $dualboot_action == "shrink" || $dualboot_action == "delete" ]]; then
+      echo
+      gum style --foreground 1 "Back up anything important first. A power cut while resizing can lose data."
+    fi
     echo
     if [[ $mode == "encrypted" ]]; then
       gum style --foreground 8 "The Swarmarchy root is encrypted with LUKS; your login password unlocks it at boot."
@@ -560,8 +662,10 @@ confirm_dualboot() {
     fi
     echo
 
-    gum confirm --affirmative "$affirmative" --negative "No, change it" \
-      "Install into the free space on ${disk}?"
+    local question="Install into the free space on ${disk}?"
+    [[ $dualboot_action == "shrink" ]] && question="Shrink ${dualboot_shrink_part} and install Swarmarchy after it?"
+    [[ $dualboot_action == "delete" ]] && question="Delete ${dualboot_delete_part} and install Swarmarchy there?"
+    gum confirm --affirmative "$affirmative" --negative "No, change it" "$question"
     confirm_status=$?
 
     case $confirm_status in
@@ -666,6 +770,9 @@ DUALBOOT_ESP_MIB=$DUALBOOT_ESP_MIB
 DUALBOOT_FREE_START_MIB=$dualboot_free_start_mib
 DUALBOOT_FREE_SIZE_MIB=$dualboot_free_size_mib
 DUALBOOT_OTHER_ESP=$dualboot_esp
+DUALBOOT_SHRINK_PART=$dualboot_shrink_part
+DUALBOOT_SHRINK_NEW_MIB=$dualboot_shrink_new_mib
+DUALBOOT_DELETE_PART=$dualboot_delete_part
 EOF
 else
   rm -f user_dualboot.env
