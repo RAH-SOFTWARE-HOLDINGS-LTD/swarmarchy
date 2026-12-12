@@ -177,6 +177,7 @@ features_form() {
   step "A few optional extras..."
 
   if gum confirm \
+    --default=false \
     --affirmative "Install printing" \
     --negative "Skip printing" \
     "Set up printer support (CUPS)? Needed only if you print from this machine."; then
