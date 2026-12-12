@@ -114,6 +114,32 @@ EOF
   umount -R /mnt
 }
 
+test_delete_part_of_it() {
+  local d free
+  d=$(new_disk part 30720 "size=100MiB, type=$ESP" "type=$LINUX") || { fail "delete 25G: disk image"; return; }
+  mkfs.ext4 -q "${d}p2"
+  cat >"$WORK/user_dualboot.env" <<EOF
+DUALBOOT_DISK=$d
+DUALBOOT_ESP_MIB=1024
+DUALBOOT_FREE_START_MIB=
+DUALBOOT_FREE_SIZE_MIB=25600
+DUALBOOT_OTHER_ESP=${d}p1
+DUALBOOT_SHRINK_PART=
+DUALBOOT_SHRINK_NEW_MIB=
+DUALBOOT_DELETE_PART=${d}p2
+DUALBOOT_USE_MIB=25600
+EOF
+  check "delete 25G: prepare_dualboot_target succeeds" run_prepare
+  local esp root
+  esp=$(lsblk -rnpo PATH "$d" | while read -r p; do [[ $(blkid -p -o value -s LABEL "$p") == SWARMBOOT ]] && echo "$p"; done)
+  root=$(lsblk -rnpo PATH "$d" | while read -r p; do [[ $(blkid -p -o value -s LABEL "$p") == swarmarchy ]] && echo "$p"; done)
+  check "delete 25G: Swarmarchy takes 25 GiB in total (boot $(size_mib "$esp") + root $(size_mib "$root") MiB)" \
+    [ $(( $(size_mib "$esp") + $(size_mib "$root") )) -le 25600 -a $(( $(size_mib "$esp") + $(size_mib "$root") )) -ge 25500 ]
+  free=$(parted -ms "$d" unit MiB print free | awk -F: '$5 == "free;" { gsub(/MiB/, ""); if ($4 + 0 > b) b = $4 + 0 } END { print int(b) }')
+  check "delete 25G: the rest of the old partition stays free (${free} MiB)" [ "$free" -ge 4900 ]
+  umount -R /mnt
+}
+
 test_too_little_room() {
   local d before
   d=$(new_disk small 25600 "size=100MiB, type=$ESP" "type=$LINUX") || { fail "too small: disk image"; return; }
@@ -137,6 +163,7 @@ EOF
 
 test_shrink_windows
 test_delete_linux
+test_delete_part_of_it
 test_too_little_room
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"

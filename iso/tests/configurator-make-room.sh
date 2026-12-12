@@ -17,7 +17,7 @@ check() { local what="$1"; shift; if "$@"; then pass "$what"; else fail "$what";
 
 {
   sed -n -e '/^MIN_DUALBOOT_MIB=/p' -e '/^DUALBOOT_ESP_MIB=/p' -e '/^ESP_TYPE_GUID=/p' "$CONFIGURATOR"
-  for fn in install_mode_form shrink_size_form; do
+  for fn in install_mode_form swarm_size_form; do
     sed -n "/^${fn}() {/,/^}/p" "$CONFIGURATOR"
   done
 } >"$WORK/functions.sh"
@@ -74,10 +74,11 @@ CANDIDATES="$WIN" FREE="" PICK="shrink /dev/vda3" SIZES="10,9999,abc,200,"
 run
 check "size prompt rejects too small, too large and non-numbers, then takes 200" [ "$dualboot_free_size_mib" == "204800" ]
 
-CANDIDATES="$WIN$EXT" FREE="" PICK="delete /dev/vda5" SIZES=""
+CANDIDATES="$WIN$EXT" FREE="" PICK="delete /dev/vda5" SIZES="200,50,"
 run
 check "delete: action and partition recorded" [ "$dualboot_action:$dualboot_delete_part" == "delete:/dev/vda5" ]
-check "delete: Swarmarchy gets the partition's size" [ "$dualboot_free_size_mib" == "81920" ]
+check "delete: size prompt caps at the partition (rejects 200 of 80 GiB), takes 50" [ "$dualboot_free_size_mib" == "51200" ]
+check "delete: partition's full size kept for the confirmation screen" [ "$dualboot_delete_old_mib" == "81920" ]
 
 CANDIDATES="$WIN" FREE="477000 490000 13000" PICK="Erase" SIZES=""
 run

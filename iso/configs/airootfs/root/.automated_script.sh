@@ -411,6 +411,10 @@ prepare_dualboot_target() {
     fi
     partprobe "$DUALBOOT_DISK" 2>/dev/null || true
     read -r DUALBOOT_FREE_START_MIB _ DUALBOOT_FREE_SIZE_MIB <<<"$(largest_free_region "$DUALBOOT_DISK")"
+    # Take only the size the user chose; the rest of the region stays free.
+    if [[ -n ${DUALBOOT_USE_MIB:-} && -n ${DUALBOOT_FREE_SIZE_MIB:-} ]] && (( DUALBOOT_USE_MIB < DUALBOOT_FREE_SIZE_MIB )); then
+      DUALBOOT_FREE_SIZE_MIB=$DUALBOOT_USE_MIB
+    fi
     if [[ -z ${DUALBOOT_FREE_SIZE_MIB:-} ]] || (( DUALBOOT_FREE_SIZE_MIB < DUALBOOT_MIN_MIB + DUALBOOT_ESP_MIB )); then
       echo "Dual-boot: only ${DUALBOOT_FREE_SIZE_MIB:-0}MiB free on $DUALBOOT_DISK after making room; stopping before creating any partition" >&2
       return 1

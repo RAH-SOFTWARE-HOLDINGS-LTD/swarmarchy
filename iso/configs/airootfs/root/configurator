@@ -471,6 +471,7 @@ install_mode_form() {
   dualboot_shrink_new_mib=""
   dualboot_delete_part=""
   dualboot_delete_fstype=""
+  dualboot_delete_old_mib=""
 
   local need_mib=$((MIN_DUALBOOT_MIB + DUALBOOT_ESP_MIB))
   local -a options=() actions=() refused=()
@@ -535,12 +536,18 @@ install_mode_form() {
     shrink\|*)
       IFS='|' read -r _ dualboot_shrink_part dualboot_shrink_fstype dualboot_shrink_old_mib keep_mib <<<"$action"
       # Backing out of the size prompt goes back to this menu.
-      shrink_size_form "$keep_mib" || { install_mode_form; return 0; }
+      swarm_size_form "$dualboot_shrink_part" $((dualboot_shrink_old_mib - keep_mib)) \
+        "${dualboot_shrink_part} is $((dualboot_shrink_old_mib / 1024))G and must keep at least $((keep_mib / 1024))G." ||
+        { install_mode_form; return 0; }
+      dualboot_shrink_new_mib=$((dualboot_shrink_old_mib - dualboot_free_size_mib))
       install_mode="dualboot"
       dualboot_action="shrink"
       ;;
     delete\|*)
-      IFS='|' read -r _ dualboot_delete_part dualboot_delete_fstype dualboot_free_size_mib <<<"$action"
+      IFS='|' read -r _ dualboot_delete_part dualboot_delete_fstype dualboot_delete_old_mib <<<"$action"
+      swarm_size_form "$dualboot_delete_part" "$dualboot_delete_old_mib" \
+        "${dualboot_delete_part} is $((dualboot_delete_old_mib / 1024))G; whatever Swarmarchy does not take stays free." ||
+        { install_mode_form; return 0; }
       install_mode="dualboot"
       dualboot_action="delete"
       ;;
@@ -548,24 +555,22 @@ install_mode_form() {
   return 0
 }
 
-# Ask how much of the chosen partition Swarmarchy gets. Sets dualboot_shrink_new_mib (the
-# partition's new size) and dualboot_free_size_mib (what Swarmarchy gets). Returns 1 to fall
-# back to a whole-disk wipe when the user backs out.
-shrink_size_form() {
-  local keep_mib="$1" min_gib max_gib want_gib default_gib
+# Ask how much space Swarmarchy gets from <partition>, at most <max_mib>. Sets
+# dualboot_free_size_mib. Returns 1 when the user backs out.
+swarm_size_form() {
+  local part="$1" max_mib="$2" note="$3" min_gib max_gib want_gib default_gib
   min_gib=$(( (MIN_DUALBOOT_MIB + DUALBOOT_ESP_MIB) / 1024 ))
-  max_gib=$(( (dualboot_shrink_old_mib - keep_mib) / 1024 ))
+  max_gib=$(( max_mib / 1024 ))
   default_gib=$(( max_gib < 150 ? max_gib : 150 ))
 
   while true; do
-    step "How much space should Swarmarchy get from ${dualboot_shrink_part}?"
-    gum style --foreground 8 "${dualboot_shrink_part} is $((dualboot_shrink_old_mib / 1024))G and must keep at least $((keep_mib / 1024))G."
+    step "How much space should Swarmarchy get from ${part}?"
+    gum style --foreground 8 "$note"
     gum style --foreground 8 "Swarmarchy can have ${min_gib}G to ${max_gib}G."
     echo
     want_gib=$(gum input --value "$default_gib" --prompt.foreground="#845DF9" --prompt "Size in GiB> ") || return 1
     if [[ $want_gib =~ ^[0-9]+$ ]] && (( want_gib >= min_gib && want_gib <= max_gib )); then
       dualboot_free_size_mib=$((want_gib * 1024))
-      dualboot_shrink_new_mib=$((dualboot_shrink_old_mib - dualboot_free_size_mib))
       return 0
     fi
     notice "Pick a whole number from ${min_gib} to ${max_gib}" 2
@@ -642,7 +647,10 @@ confirm_dualboot() {
         ;;
       delete)
         gum style --foreground 1 "DELETED (everything on it is lost):"
-        gum style --foreground 1 "  ${dualboot_delete_part}  ${dualboot_delete_fstype}  $((dualboot_free_size_mib / 1024))G"
+        gum style --foreground 1 "  ${dualboot_delete_part}  ${dualboot_delete_fstype}  $((dualboot_delete_old_mib / 1024))G"
+        if (( dualboot_delete_old_mib > dualboot_free_size_mib )); then
+          gum style --foreground 8 "  $(( (dualboot_delete_old_mib - dualboot_free_size_mib) / 1024 ))G of it is left as free space."
+        fi
         ;;
     esac
     gum style --foreground 2 "NEW for Swarmarchy:  $((dualboot_free_size_mib / 1024))G (${DUALBOOT_ESP_MIB}M boot partition + the rest as root)"
@@ -773,6 +781,7 @@ DUALBOOT_OTHER_ESP=$dualboot_esp
 DUALBOOT_SHRINK_PART=$dualboot_shrink_part
 DUALBOOT_SHRINK_NEW_MIB=$dualboot_shrink_new_mib
 DUALBOOT_DELETE_PART=$dualboot_delete_part
+DUALBOOT_USE_MIB=$( [[ $dualboot_action == "shrink" || $dualboot_action == "delete" ]] && echo "$dualboot_free_size_mib")
 EOF
 else
   rm -f user_dualboot.env
