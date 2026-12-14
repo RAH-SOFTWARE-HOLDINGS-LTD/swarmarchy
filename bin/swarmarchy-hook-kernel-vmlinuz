@@ -1,0 +1,37 @@
+#!/bin/bash
+
+# swarmarchy:summary=Copy the ARM kernel to /usr/lib/modules/<version>/vmlinuz for Limine's entry tool
+# swarmarchy:group=hook
+# swarmarchy:hidden=true
+# swarmarchy:requires-sudo=true
+
+# Arch Linux ARM's kernel package installs the kernel as /boot/Image only. Since 1.41,
+# limine-mkinitcpio-hook builds each non-UKI boot entry from /usr/lib/modules/<version>/vmlinuz,
+# where mainline Arch's kernel package puts it; without that file it writes no entry at all.
+# Swarmarchy needs non-UKI entries on Snapdragon boards, because Limine only hands a device tree
+# to the linux protocol (see install/login/limine-snapper.sh). This puts the kernel where the
+# tool looks: the 85-swarmarchy-kernel-vmlinuz pacman hook runs it after every kernel install or
+# upgrade, before 90-mkinitcpio-install rebuilds the entries, and limine-snapper.sh runs it once
+# for the kernel installed before the hook existed. Copies left behind by a removed kernel are
+# deleted.
+
+set -euo pipefail
+
+image=/boot/Image
+
+if [[ -f $image ]]; then
+  kver=$(grep -a -m1 -oE 'Linux version [^ ]+' "$image" | awk '{print $3}')
+  if [[ -n $kver && -d /usr/lib/modules/$kver ]]; then
+    target="/usr/lib/modules/$kver/vmlinuz"
+    cmp -s "$image" "$target" 2>/dev/null || install -m 644 "$image" "$target"
+  else
+    echo "swarmarchy-hook-kernel-vmlinuz: no /usr/lib/modules directory for '${kver:-unknown}' from $image" >&2
+  fi
+fi
+
+# A removed kernel leaves its modules directory behind only because of this unowned copy.
+for copy in /usr/lib/modules/*/vmlinuz; do
+  [[ -e $copy ]] || continue
+  dir=${copy%/vmlinuz}
+  [[ -e $dir/modules.builtin ]] || rm -f "$copy"
+done

@@ -91,6 +91,31 @@ EOF
   # We overwrite the whole thing knowing the limine-update will add the entries for us
   sudo cp $SWARMARCHY_PATH/default/limine/limine.conf /boot/limine.conf
 
+  # Snapdragon boards boot via device tree, not ACPI, and Limine hands a device tree only to
+  # the linux protocol (limine CONFIG.md: dtb_path/global_dtb). A UKI boots as `protocol: efi`
+  # and gets none, so the board cannot start (2026-12-12 install). Until limine-mkinitcpio-hook
+  # 1.41 this never mattered on aarch64: the hook wrote no entries there and the fallback near
+  # the end wrote a linux-protocol one. 1.41 writes entries on aarch64, so set them up before
+  # the hook package is installed below:
+  #   - no UKIs, so the generated entries use the linux protocol;
+  #   - global_dtb, which every entry without its own dtb_path inherits, snapshots included;
+  #   - the kernel at /usr/lib/modules/<version>/vmlinuz, where the hook looks for it and ALARM
+  #     does not put it (85-swarmarchy-kernel-vmlinuz.hook keeps it there on kernel updates).
+  board_dtb="$(swarmarchy-hw-snapdragon dtb 2>/dev/null || true)"
+  if [[ -n $board_dtb ]]; then
+    sudo sed -i 's/^ENABLE_UKI=.*/ENABLE_UKI=no/' /etc/default/limine
+    grep -q '^global_dtb:' /boot/limine.conf ||
+      sudo sed -i "1i global_dtb: boot():/${board_dtb}" /boot/limine.conf
+    sudo /usr/lib/swarmarchy/bin/swarmarchy-hook-kernel-vmlinuz
+  fi
+
+  # On aarch64, limine-install (1.41+) registers its own "Limine" firmware entry and puts it
+  # first in the boot order. The installer registers Swarmarchy's entry itself, where the user
+  # chose, so the hook must not add a second one or reorder the machine's boot list.
+  if [[ $(uname -m) == "aarch64" ]] && ! grep -q '^SKIP_UEFI=' /etc/default/limine; then
+    echo 'SKIP_UEFI=yes' | sudo tee -a /etc/default/limine >/dev/null
+  fi
+
   sudo pacman -S --noconfirm --needed limine-snapper-sync limine-mkinitcpio-hook
 
   # Only snapshot root — /home is user data; rolling it back loses user work
@@ -243,6 +268,17 @@ fi
 if ! grep -q "^/" /boot/limine.conf; then
   echo "Error: failed to add boot entries to /boot/limine.conf" >&2
   exit 1
+fi
+
+# A Snapdragon board without its device tree does not start, yet every check above passes.
+# Refuse to report success unless the entries can boot it: a global_dtb line and at least one
+# linux-protocol entry (the only protocol Limine hands a device tree to).
+board_dtb="$(swarmarchy-hw-snapdragon dtb 2>/dev/null || true)"
+if [[ -n $board_dtb ]]; then
+  if ! grep -q '^global_dtb:' /boot/limine.conf || ! grep -qE '^[[:space:]]*protocol:[[:space:]]*linux[[:space:]]*$' /boot/limine.conf; then
+    echo "Error: /boot/limine.conf does not pass the board device tree ($board_dtb) to a linux-protocol entry; this install would not boot" >&2
+    exit 1
+  fi
 fi
 
 if [[ -n $EFI ]] && efibootmgr &>/dev/null; then

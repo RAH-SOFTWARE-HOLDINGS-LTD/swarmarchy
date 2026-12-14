@@ -1,0 +1,12 @@
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/modules/*/modules.builtin
+Target = boot/Image
+
+[Action]
+Description = Placing the kernel where Limine's entry tool looks for it...
+When = PostTransaction
+Exec = /usr/lib/swarmarchy/bin/swarmarchy-hook-kernel-vmlinuz
