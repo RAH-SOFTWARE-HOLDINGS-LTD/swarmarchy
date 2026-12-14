@@ -1,0 +1,178 @@
+# Try the newest versions of the [swarmarchy] AUR packages, every 4 months (1 January, May and
+# September) or on demand. packages/aur.txt pins each package to an AUR commit, so nothing
+# upstream reaches the ISO or installed machines until this has tested it and the pin moves.
+#
+#   1. Build every AUR package at its newest commit.
+#   2. Test the candidate: all packages install together; the Limine tools still write boot
+#      entries a Snapdragon X laptop can boot (packages/test-boot-entries.sh); a full ISO builds
+#      with them. The ISO is built inside the job and discarded; nothing is uploaded.
+#   3. Passed: open a pull request moving the pins in aur.txt, listing old and new versions.
+#      Verify it (an install test) and merge it; merging publishes the set (packages.yml).
+#      A scheduled run's pull request is marked "scheduled": merging it also makes a dated set
+#      and rotates out the oldest of the 3. One from a run started by hand is marked "on demand"
+#      and only updates the current set, so the dated sets stay January, May and September.
+#      Failed: open an issue saying what failed. The pins stay; the next run tries again.
+#
+# Opening the pull request needs "Allow GitHub Actions to create and approve pull requests"
+# (repository Settings > Actions > General).
+
+name: Try package updates (aarch64)
+
+on:
+  schedule:
+    - cron: "0 6 1 1,5,9 *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+env:
+  BUILD_IMAGE: "menci/archlinuxarm:latest"
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # The full ISO test needs roughly 10-12 GB; the runner guarantees 14 GB.
+      - name: Free disk space and pick a scratch disk
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/share/swift
+          scratch_parent=/
+          if mountpoint -q /mnt; then
+            root_free=$(df --output=avail -B1 / | tail -1)
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            (( mnt_free > root_free )) && scratch_parent=/mnt
+          fi
+          scratch="${scratch_parent%/}/swarmarchy-update"
+          sudo mkdir -p "$scratch/candidate" "$scratch/cache" "$scratch/iso" "$scratch/work"
+          sudo chown -R "$(id -u):$(id -g)" "$scratch"
+          echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
+          echo "UPDATE=$(date -u +%Y.%m)" >>"$GITHUB_ENV"
+          if [[ $GITHUB_EVENT_NAME == "schedule" ]]; then
+            echo "KIND=scheduled" >>"$GITHUB_ENV"
+          else
+            echo "KIND=on demand" >>"$GITHUB_ENV"
+          fi
+          df -h / /mnt 2>/dev/null || true
+
+      - name: Build the newest versions
+        id: build
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/arm64 \
+            -e AUR_LATEST=1 -e VERSIONS_FILE=/work/versions.txt \
+            -v "${GITHUB_WORKSPACE}/packages:/packages:ro" \
+            -v "${SCRATCH}/candidate:/out" \
+            -v "${SCRATCH}/work:/work" \
+            "${BUILD_IMAGE}" \
+            /packages/build.sh /packages /out
+          cat "${SCRATCH}/work/versions.txt"
+
+      - name: Compare with the pins
+        id: compare
+        run: |
+          set -euo pipefail
+          pinned() { grep -vE '^\s*#|^\s*$' "$1" | awk '{print $1, $2}' | sort; }
+          if diff <(pinned packages/aur.txt) <(pinned "${SCRATCH}/work/versions.txt") >/dev/null; then
+            echo "Every package is already at the AUR's newest commit; nothing to update."
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: "Test: the packages install together"
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/arm64 \
+            -v "${SCRATCH}/candidate:/candidate:ro" \
+            "${BUILD_IMAGE}" \
+            bash -euxo pipefail -c '
+              grep -q "^DisableSandbox" /etc/pacman.conf || sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
+              pacman-key --init && pacman-key --populate archlinuxarm
+              pacman -Sy
+              pacman -U --noconfirm --needed $(ls /candidate/*.pkg.tar.* | grep -v "\.sig$")'
+
+      - name: "Test: Snapdragon boot entries"
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          set -euxo pipefail
+          docker run --rm --privileged --platform linux/arm64 \
+            -v "${GITHUB_WORKSPACE}:/repo:ro" \
+            -v "${SCRATCH}/candidate:/candidates:ro" \
+            "${BUILD_IMAGE}" \
+            /repo/packages/test-boot-entries.sh /repo /candidates
+
+      # The ISO build reads [swarmarchy] from the candidate instead of the release. No private
+      # packages or firmware here: those belong to the private repository's ISO workflow.
+      - name: "Test: a full ISO builds"
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          set -euxo pipefail
+          cp -r iso/configs "${SCRATCH}/configs"
+          sed -i 's|^Server = https://github.com/RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy/releases/download/packages-\$arch$|Server = file:///candidate|' \
+            "${SCRATCH}/configs/pacman-online.conf"
+          grep -q '^Server = file:///candidate$' "${SCRATCH}/configs/pacman-online.conf"
+          docker run --rm --privileged --platform linux/arm64 \
+            -e "ARCH=aarch64" \
+            -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
+            -v "${SCRATCH}/iso:/out" \
+            -v "${SCRATCH}/cache:/var/cache" \
+            -v "${SCRATCH}/candidate:/candidate:ro" \
+            -v "${GITHUB_WORKSPACE}:/swarmarchy:ro" \
+            -v "${GITHUB_WORKSPACE}/iso/archiso:/archiso:ro" \
+            -v "${GITHUB_WORKSPACE}/iso/builder:/builder:ro" \
+            -v "${SCRATCH}/configs:/configs:ro" \
+            "${BUILD_IMAGE}" \
+            /builder/build-iso.sh
+          ls -lh "${SCRATCH}/iso"
+          sudo rm -rf "${SCRATCH}/iso" "${SCRATCH}/cache"
+
+      - name: Open the update pull request
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="packages-update-${KIND// /-}-${UPDATE}"
+          # Keep aur.txt's header; replace the pins with the tested versions.
+          { grep -E '^\s*#|^\s*$' packages/aur.txt; cat "${SCRATCH}/work/versions.txt"; } >aur.new
+          body=$({
+            echo "Tested in run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}:"
+            echo "all packages install together, the Snapdragon boot entries are right, and a full ISO builds."
+            echo
+            echo "| Package | Pinned | New |"
+            echo "|---|---|---|"
+            join <(grep -vE '^\s*#|^\s*$' packages/aur.txt | awk '{print $1, $NF}' | sort) \
+                 <(awk '{print $1, $NF}' "${SCRATCH}/work/versions.txt" | sort) |
+              awk '$2 != $3 {printf "| %s | %s | %s |\n", $1, $2, $3}'
+            echo
+            echo "Before merging: build an ISO from this branch and install it (the tests cannot boot real hardware)."
+            echo "Merging publishes the new set (packages.yml)."
+          })
+          mv aur.new packages/aur.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "Update the pinned AUR packages (${UPDATE}, ${KIND})" -- packages/aur.txt
+          git push --force origin "$branch"
+          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
+            --title "Package update ${UPDATE} (${KIND})" --body "$body"
+
+      - name: Report a failed update
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "Package update $(date -u +%Y.%m) failed" --body \
+            "The update candidate failed in ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. The pins in packages/aur.txt were not changed; the next run tries again."

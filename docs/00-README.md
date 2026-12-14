@@ -77,7 +77,7 @@ repository until it was merged in as `iso/`):
 | `iso/github-workflows/` | the ISO workflows, as templates for a **private** repository (see `iso/README.md`) |
 | `iso/bin/swarmarchy-iso-make` | backup local build (output → `iso/release/`) |
 | `iso/archiso/` | the archiso tool itself (git submodule) |
-| `packages/`, `.github/workflows/packages.yml` | the `[swarmarchy]` package repo, rebuilt monthly into the GitHub Release `packages-aarch64` |
+| `packages/`, `.github/workflows/packages.yml`, `packages-update.yml` | the `[swarmarchy]` package repo: pinned versions published to the GitHub Release `packages-aarch64`, plus dated sets `packages-aarch64-YYYY.MM` (last 3) for rebuilding an older ISO; newer versions are tried and tested every 4 months |
 
 ---
 
