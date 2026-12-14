@@ -133,8 +133,8 @@ user_form() {
   # Hash the password using yescrypt
   password_hash=$(printf '%s' "$password" | openssl passwd -6 -stdin)
 
-  full_name=$(gum input --placeholder "Used for git authentication (hit return to skip)" --prompt.foreground="#845DF9" --prompt "Full name> ")
-  email_address=$(gum input --placeholder "Used for git authentication (hit return to skip)" --prompt.foreground="#845DF9" --prompt "Email address> ")
+  full_name=$(gum input --placeholder "Used as the author name for git commits (hit return to skip)" --prompt.foreground="#845DF9" --prompt "Full name> ")
+  email_address=$(gum input --placeholder "Used as the author email for git commits (hit return to skip)" --prompt.foreground="#845DF9" --prompt "Email address> ")
 
   while true; do
     hostname=$(gum input --placeholder "Letters, digits, and dashes (or return for 'swarmarchy')" --prompt.foreground="#845DF9" --prompt "Hostname> ")
@@ -547,7 +547,8 @@ install_mode_form() {
     delete\|*)
       IFS='|' read -r _ dualboot_delete_part dualboot_delete_fstype dualboot_delete_old_mib <<<"$action"
       swarm_size_form "$dualboot_delete_part" "$dualboot_delete_old_mib" \
-        "${dualboot_delete_part} is $((dualboot_delete_old_mib / 1024))G; whatever Swarmarchy does not take stays free." ||
+        "${dualboot_delete_part} is $((dualboot_delete_old_mib / 1024))G; whatever Swarmarchy does not take stays free." \
+        $((dualboot_delete_old_mib / 1024)) ||
         { install_mode_form; return 0; }
       install_mode="dualboot"
       dualboot_action="delete"
@@ -559,15 +560,20 @@ install_mode_form() {
 # Ask how much space Swarmarchy gets from <partition>, at most <max_mib>. Sets
 # dualboot_free_size_mib. Returns 1 when the user backs out.
 swarm_size_form() {
-  local part="$1" max_mib="$2" note="$3" min_gib max_gib want_gib default_gib
+  local part="$1" max_mib="$2" note="$3" default_gib="${4:-}" min_gib max_gib want_gib ram_gib hib_gib
   min_gib=$(( (MIN_DUALBOOT_MIB + DUALBOOT_ESP_MIB) / 1024 ))
   max_gib=$(( max_mib / 1024 ))
-  default_gib=$(( max_gib < 150 ? max_gib : 150 ))
+  [[ -n $default_gib ]] || default_gib=$(( max_gib < 150 ? max_gib : 150 ))
+  # Hibernation writes RAM to a swap file of the same size inside the root, so it needs that
+  # much on top of the minimum; with less, swarmarchy-hibernation-setup leaves it off.
+  ram_gib=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) + 1048575) / 1048576 ))
+  hib_gib=$(( min_gib + ram_gib ))
 
   while true; do
     step "How much space should Swarmarchy get from ${part}?"
     gum style --foreground 8 "$note"
     gum style --foreground 8 "Swarmarchy can have ${min_gib}G to ${max_gib}G."
+    gum style --foreground 8 "For hibernation, give it ${hib_gib}G or more (${min_gib}G + ${ram_gib}G for this computer's memory); with less, hibernation is turned off."
     echo
     want_gib=$(gum input --value "$default_gib" --prompt.foreground="#845DF9" --prompt "Size in GiB> ") || return 1
     if [[ $want_gib =~ ^[0-9]+$ ]] && (( want_gib >= min_gib && want_gib <= max_gib )); then
