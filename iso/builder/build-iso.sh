@@ -182,7 +182,34 @@ all_packages+=($(strip_pkgs /builder/archinstall.packages))
 # obsidian-appimage), from the private repository's private-packages release; they ride in the
 # ISO for private use only -- NEVER publish them in the public [swarmarchy] release.
 mkdir -p /tmp/offlinedb
-pacman_online=(pacman --config /configs/pacman-online.conf --noconfirm --disable-sandbox --dbpath /tmp/offlinedb)
+# SWARMARCHY_PACKAGE_SET=<YYYY.MM> builds from a dated package set (the GitHub Release
+# packages-aarch64-<YYYY.MM>, .github/workflows/packages.yml keeps the last 3) instead of the
+# current one: its [swarmarchy] packages, and the kernel and firmware saved with it
+# ([swarmarchy-kernel], packages/snapshot-kernel.sh). Arch Linux ARM keeps no old versions, so
+# that repo goes before [core] in both the offline-repo and the live-system pacman.conf: pacman
+# takes a package from the first repo that has it. Everything else is today's Arch Linux ARM.
+# The installed system's own pacman.conf is not changed, so it updates its kernel as usual.
+online_conf=/configs/pacman-online.conf
+if [[ -n ${SWARMARCHY_PACKAGE_SET:-} && $SWARMARCHY_PACKAGE_SET != "current" ]]; then
+  set_url="https://github.com/RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy/releases/download/packages-aarch64-${SWARMARCHY_PACKAGE_SET}"
+  if ! curl -fsIL "$set_url/swarmarchy-kernel.db" >/dev/null; then
+    echo "ERROR: package set ${SWARMARCHY_PACKAGE_SET} not found ($set_url)." >&2
+    exit 1
+  fi
+  kernel_repo="[swarmarchy-kernel]\nSigLevel = Optional TrustAll\nServer = ${set_url}\n"
+  online_conf=/tmp/pacman-online.conf
+  sed "s|releases/download/packages-\$arch\$|releases/download/packages-\$arch-${SWARMARCHY_PACKAGE_SET}|" \
+    /configs/pacman-online.conf >"$online_conf"
+  for conf in "$online_conf" "$build_cache_dir/pacman.conf"; do
+    awk -v repo="$kernel_repo" '/^\[core\]/ && !done { printf "%s\n", repo; done = 1 } { print }' "$conf" >"$conf.new"
+    mv "$conf.new" "$conf"
+  done
+  grep -q "packages-\$arch-${SWARMARCHY_PACKAGE_SET}\$" "$online_conf" ||
+    { echo "ERROR: could not point [swarmarchy] at package set ${SWARMARCHY_PACKAGE_SET}." >&2; exit 1; }
+  echo "Building from package set ${SWARMARCHY_PACKAGE_SET}: $set_url"
+fi
+
+pacman_online=(pacman --config "$online_conf" --noconfirm --disable-sandbox --dbpath /tmp/offlinedb)
 "${pacman_online[@]}" -Sy
 
 repo_packages=()
