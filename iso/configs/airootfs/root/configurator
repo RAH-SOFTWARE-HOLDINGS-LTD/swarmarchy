@@ -708,6 +708,18 @@ while true; do
   disk_form
 done
 
+# Installed next to another system, Swarmarchy is added to the firmware's boot list. Ask
+# whether it should be the one that starts by default; the others stay in the firmware's
+# boot menu either way.
+boot_first=0
+if [[ $install_mode == "dualboot" || $install_mode == "reuse" ]]; then
+  step "Which system should start when this computer turns on?"
+  if gum confirm --affirmative "Start Swarmarchy first" --negative "Keep the current order" \
+    "Make Swarmarchy the first choice at startup? The other systems stay in the firmware boot menu (F12)."; then
+    boot_first=1
+  fi
+fi
+
 clear
 
 # Save user full name and email address, so the autostart can
@@ -771,6 +783,7 @@ if [[ $install_mode == "reuse" ]]; then
 DUALBOOT_DISK=$disk
 DUALBOOT_REUSE_ESP=$dualboot_reuse_esp
 DUALBOOT_REUSE_ROOT=$dualboot_reuse_root
+DUALBOOT_BOOT_FIRST=$boot_first
 EOF
 elif [[ $install_mode == "dualboot" ]]; then
   cat >user_dualboot.env <<EOF
@@ -782,6 +795,7 @@ DUALBOOT_OTHER_ESP=$dualboot_esp
 DUALBOOT_SHRINK_PART=$dualboot_shrink_part
 DUALBOOT_SHRINK_NEW_MIB=$dualboot_shrink_new_mib
 DUALBOOT_DELETE_PART=$dualboot_delete_part
+DUALBOOT_BOOT_FIRST=$boot_first
 DUALBOOT_USE_MIB=$( [[ $dualboot_action == "shrink" || $dualboot_action == "delete" ]] && echo "$dualboot_free_size_mib")
 EOF
 else

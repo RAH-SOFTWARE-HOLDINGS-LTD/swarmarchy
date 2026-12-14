@@ -640,9 +640,9 @@ EOF
   limit_target_dtbs "$dtb_rel"
   limit_target_firmware
 
-  # Register with the firmware, preserving the existing boot order. efibootmgr
-  # puts a new entry first; we restore the previous order with ours appended so
-  # the machine keeps booting whatever it booted before until the user chooses.
+  # Register with the firmware. efibootmgr puts a new entry first; we rebuild the order
+  # so Swarmarchy goes first only if the user asked for it (DUALBOOT_BOOT_FIRST), and
+  # otherwise last, so the machine keeps booting what it booted before.
   local esp_disk esp_partnum prev_order new_num
   esp_disk=$(lsblk -no PKNAME "$DUALBOOT_ESP" | tail -n1)
   esp_disk="/dev/$esp_disk"
@@ -660,8 +660,20 @@ EOF
       --label "Swarmarchy" --loader "$loader" --unicode >/dev/null || true
 
     new_num=$(efibootmgr | awk -F'\t' '$1 ~ /^Boot[0-9A-Fa-f]{4}\*? Swarmarchy$/ {print substr($1,5,4); exit}')
-    if [[ -n $new_num && -n $prev_order ]]; then
-      efibootmgr --bootorder "${prev_order},${new_num}" >/dev/null || true
+    if [[ -n $new_num ]]; then
+      # prev_order was read before the old Swarmarchy entries were deleted; keep only entries
+      # that still exist. Then put Swarmarchy first or last, as the user chose in the configurator.
+      local order="" num existing
+      existing=$(efibootmgr | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p')
+      for num in ${prev_order//,/ }; do
+        [[ $num != "$new_num" ]] && grep -qix "$num" <<<"$existing" && order+="${order:+,}$num"
+      done
+      if [[ ${DUALBOOT_BOOT_FIRST:-0} == "1" ]]; then
+        order="${new_num}${order:+,$order}"
+      else
+        order="${order:+$order,}${new_num}"
+      fi
+      efibootmgr --bootorder "$order" >/dev/null || true
     fi
   else
     echo "Dual-boot: could not determine ESP partition number; skipping NVRAM entry" >&2
