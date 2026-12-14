@@ -12,6 +12,9 @@
 #   SWARMARCHY_PRIVATE_PKGS_DIR  a local folder that already holds those two packages
 # The result must stay private.
 #
+# SWARMARCHY_PACKAGE_SET=YYYY.MM builds from a dated package set (see build-iso.sh) and, with
+# SWARMARCHY_PRIVATE_REPO, downloads that set's private packages (private-packages-YYYY.MM).
+#
 # Options:
 #   --no-cache      do not reuse today's downloaded offline repo
 #   --local-source  install the layer from this checkout instead of cloning
@@ -73,7 +76,10 @@ cp -a "$SWARMARCHY_FIRMWARE_DIR" "$LOCAL_PKGS/firmware"
 if [[ -d ${SWARMARCHY_PRIVATE_PKGS_DIR-} ]]; then
   cp "$SWARMARCHY_PRIVATE_PKGS_DIR"/*.pkg.tar.* "$LOCAL_PKGS/"
 else
-  gh release download private-packages -R "$SWARMARCHY_PRIVATE_REPO" -D "$LOCAL_PKGS"
+  private_release=private-packages
+  [[ -n ${SWARMARCHY_PACKAGE_SET:-} && $SWARMARCHY_PACKAGE_SET != "current" ]] &&
+    private_release="private-packages-${SWARMARCHY_PACKAGE_SET}"
+  gh release download "$private_release" -R "$SWARMARCHY_PRIVATE_REPO" -D "$LOCAL_PKGS"
 fi
 
 SWARMARCHY_INSTALLER_REPO="${SWARMARCHY_INSTALLER_REPO:-RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy}"
@@ -86,6 +92,7 @@ DOCKER_ARGS=(
   -e "ARCH=aarch64"
   -e "SWARMARCHY_INSTALLER_REPO=$SWARMARCHY_INSTALLER_REPO"
   -e "SWARMARCHY_INSTALLER_REF=$SWARMARCHY_INSTALLER_REF"
+  -e "SWARMARCHY_PACKAGE_SET=${SWARMARCHY_PACKAGE_SET:-current}"
   -e "HOST_UID=$(id -u)"
   -e "HOST_GID=$(id -g)"
   -v "$BUILD_RELEASE_PATH/:/out/"

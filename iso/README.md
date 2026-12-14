@@ -11,14 +11,20 @@ The workflows are templates in `github-workflows/`, not in `.github/workflows`, 
 run in this public repository: the ISO bundles the Qualcomm board firmware and AUR packages
 (`brave-bin`, `obsidian-appimage`) that must not be published.
 
-1. In a **private** repository, copy both templates (`build-iso.yml`, `private-packages.yml`)
-   to `.github/workflows/`.
+1. In a **private** repository, copy the three templates (`build-iso.yml`, `private-packages.yml`,
+   `private-packages-update.yml`) to `.github/workflows/`.
 2. Put the board firmware in that repository's `firmware/` folder, e.g.
    `firmware/x1e80100/LENOVO/83ED/*.mbn`.
-3. Run **Build private packages (aarch64)** once; it then rebuilds monthly into the
-   repository's private release `private-packages`.
-4. Run **Build private ISO (aarch64)**. The `.iso` and its `.sha256` download from the run page
-   for 1 day.
+3. Add `.github/private-packages.txt`, pinning `brave-bin` and `obsidian-appimage` to AUR commits in
+   the format of `packages/aur.txt`.
+4. In the repository's Settings > Actions > General, allow GitHub Actions to create pull requests
+   (the 4-monthly update opens one).
+5. Run **Build private packages (aarch64)** once. After that, **Try private package updates** runs
+   on 1 January, May and September, tests the newest versions and opens a pull request; merging a
+   scheduled one publishes a dated set `private-packages-YYYY.MM` (the last 3 are kept).
+6. Run **Build private ISO (aarch64)**. `package_set` picks the current packages or a dated set
+   (`YYYY.MM`) to rebuild an older ISO with that set's packages, kernel and swarmarchy commit. The
+   `.iso` and its `.sha256` download from the run page for 1 day.
 
 ## Building the ISO locally (backup)
 

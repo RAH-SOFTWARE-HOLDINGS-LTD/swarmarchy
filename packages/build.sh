@@ -62,6 +62,7 @@ while read -r pkg commit _; do
 done <"$aur_list"
 
 for recipe in "$packages_dir"/*/PKGBUILD; do
+  [[ -f $recipe ]] || continue # no recipes of our own (the private package build)
   name=$(basename "$(dirname "$recipe")")
   cp -r "$(dirname "$recipe")" "/home/builder/$name"
   chown -R builder "/home/builder/$name"

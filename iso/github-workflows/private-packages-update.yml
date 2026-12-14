@@ -1,0 +1,126 @@
+# Try the newest brave-bin and obsidian-appimage every 4 months (1 January, May and September) or
+# on demand, like the swarmarchy repo's packages-update.yml. TEMPLATE: copy it to the private
+# repository's .github/workflows/, next to private-packages.yml.
+#
+#   1. Build each package at the AUR's newest commit.
+#   2. Test that they install on Arch Linux ARM.
+#   3. Passed: open a pull request moving the pins in .github/private-packages.txt; verify and
+#      merge it, which publishes the set (private-packages.yml). A scheduled run's pull request
+#      is marked "scheduled" and also makes a dated set; one started by hand is "on demand".
+#      Failed: open an issue; the pins stay and the next run tries again.
+#
+# Opening the pull request needs "Allow GitHub Actions to create and approve pull requests"
+# (repository Settings > Actions > General).
+
+name: Try private package updates (aarch64)
+
+on:
+  schedule:
+    - cron: "0 6 1 1,5,9 *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+env:
+  BUILD_IMAGE: "menci/archlinuxarm:latest"
+  SWARMARCHY_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
+  PINS: ".github/private-packages.txt"
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Checkout swarmarchy (packages/build.sh)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SWARMARCHY_REPO }}
+          path: .swarmarchy
+
+      - name: Build the newest versions
+        run: |
+          set -euxo pipefail
+          echo "UPDATE=$(date -u +%Y.%m)" >>"$GITHUB_ENV"
+          if [[ $GITHUB_EVENT_NAME == "schedule" ]]; then
+            echo "KIND=scheduled" >>"$GITHUB_ENV"
+          else
+            echo "KIND=on demand" >>"$GITHUB_ENV"
+          fi
+          mkdir -p /tmp/candidate /tmp/work /tmp/no-recipes
+          docker run --rm --platform linux/arm64 \
+            -e AUR_LATEST=1 -e VERSIONS_FILE=/work/versions.txt \
+            -v "${PWD}/.swarmarchy/packages:/packages:ro" \
+            -v "${PWD}/${PINS}:/pins.txt:ro" \
+            -v /tmp/no-recipes:/no-recipes:ro \
+            -v /tmp/candidate:/out \
+            -v /tmp/work:/work \
+            "${BUILD_IMAGE}" \
+            /packages/build.sh /no-recipes /out /pins.txt
+          cat /tmp/work/versions.txt
+
+      - name: Compare with the pins
+        id: compare
+        run: |
+          set -euo pipefail
+          pinned() { grep -vE '^\s*#|^\s*$' "$1" | awk '{print $1, $2}' | sort; }
+          if diff <(pinned "$PINS") <(pinned /tmp/work/versions.txt) >/dev/null; then
+            echo "Every package is already at the AUR's newest commit; nothing to update."
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: "Test: the packages install"
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/arm64 \
+            -v /tmp/candidate:/candidate:ro \
+            "${BUILD_IMAGE}" \
+            bash -euxo pipefail -c '
+              grep -q "^DisableSandbox" /etc/pacman.conf || sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
+              pacman-key --init && pacman-key --populate archlinuxarm
+              pacman -Sy
+              pacman -U --noconfirm --needed $(ls /candidate/*.pkg.tar.* | grep -v "\.sig$")'
+
+      - name: Open the update pull request
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="private-packages-update-${KIND// /-}-${UPDATE}"
+          { grep -E '^\s*#|^\s*$' "$PINS"; cat /tmp/work/versions.txt; } >pins.new
+          body=$({
+            echo "Tested in run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}: the packages build and install."
+            echo
+            echo "| Package | Pinned | New |"
+            echo "|---|---|---|"
+            join <(grep -vE '^\s*#|^\s*$' "$PINS" | awk '{print $1, $NF}' | sort) \
+                 <(awk '{print $1, $NF}' /tmp/work/versions.txt | sort) |
+              awk '$2 != $3 {printf "| %s | %s | %s |\n", $1, $2, $3}'
+            echo
+            echo "Merging publishes the new set (private-packages.yml)."
+          })
+          mv pins.new "$PINS"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -m "Update the pinned private packages (${UPDATE}, ${KIND})" -- "$PINS"
+          git push --force origin "$branch"
+          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
+            --title "Private package update ${UPDATE} (${KIND})" --body "$body"
+
+      - name: Report a failed update
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "Private package update $(date -u +%Y.%m) failed" --body \
+            "The update candidate failed in ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. The pins were not changed; the next run tries again."
