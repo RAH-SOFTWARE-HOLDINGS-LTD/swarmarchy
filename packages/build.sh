@@ -7,6 +7,10 @@
 # .github/workflows/packages.yml does:
 #   packages/build.sh <packages dir> <output dir> [aur list file]
 # makepkg refuses to run as root, so the builds run as a throwaway user.
+#
+# AUR_LATEST=1 ignores the pinned commits and builds each package at the AUR's newest commit
+# (the 4-monthly update candidate, .github/workflows/packages-update.yml). VERSIONS_FILE, when
+# set, receives one line per AUR package: "<name> <commit>  # <version>", the format of aur.txt.
 
 set -euo pipefail
 
@@ -37,16 +41,24 @@ build() { # <source dir>
 
 # Each line is "<name> <AUR commit>" (see aur.txt): build that exact commit, so the published
 # versions only change when aur.txt does. A line without a commit builds the AUR's latest.
+[[ -n ${VERSIONS_FILE:-} ]] && : >"$VERSIONS_FILE"
 while read -r pkg commit _; do
   [[ -z $pkg || $pkg == \#* ]] && continue
-  if [[ -n $commit && $commit != \#* ]]; then
-    sudo -u builder git clone -q "https://aur.archlinux.org/$pkg.git" "/home/builder/$pkg"
-    sudo -u builder git -C "/home/builder/$pkg" checkout -q "$commit"
+  dir="/home/builder/$pkg"
+  if [[ ${AUR_LATEST:-0} != "1" && -n $commit && $commit != \#* ]]; then
+    sudo -u builder git clone -q "https://aur.archlinux.org/$pkg.git" "$dir"
+    sudo -u builder git -C "$dir" checkout -q "$commit"
   else
-    echo "warning: $pkg is not pinned in $(basename "$aur_list"); building the AUR's latest" >&2
-    sudo -u builder git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "/home/builder/$pkg"
+    [[ ${AUR_LATEST:-0} == "1" ]] ||
+      echo "warning: $pkg is not pinned in $(basename "$aur_list"); building the AUR's latest" >&2
+    sudo -u builder git clone -q --depth 1 "https://aur.archlinux.org/$pkg.git" "$dir"
   fi
-  build "/home/builder/$pkg"
+  if [[ -n ${VERSIONS_FILE:-} ]]; then
+    printf '%-30s %s  # %s\n' "$pkg" "$(git -C "$dir" rev-parse HEAD)" \
+      "$(awk -F' = ' '/^\tepoch/ {e = $2 ":"} /^\tpkgver/ {v = $2} /^\tpkgrel/ {r = $2} END {print e v "-" r}' "$dir/.SRCINFO")" \
+      >>"$VERSIONS_FILE"
+  fi
+  build "$dir"
 done <"$aur_list"
 
 for recipe in "$packages_dir"/*/PKGBUILD; do
