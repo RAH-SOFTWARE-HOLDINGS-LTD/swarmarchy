@@ -85,6 +85,9 @@ rm -f "$build_cache_dir/airootfs/etc/mkinitcpio.d/linux.preset"
 # Setup Swarmarchy itself
 if [[ -d /swarmarchy ]]; then
   cp -rp /swarmarchy "$build_cache_dir/airootfs/root/swarmarchy"
+  # A --local-source build copies the whole checkout, including ISOs built earlier into
+  # iso/release/; one copied this way doubled the next ISO (2026-12-14, 4.4 GB).
+  rm -rf "$build_cache_dir/airootfs/root/swarmarchy/iso/release"
 else
   git clone -b $SWARMARCHY_INSTALLER_REF https://github.com/$SWARMARCHY_INSTALLER_REPO.git "$build_cache_dir/airootfs/root/swarmarchy"
 fi
