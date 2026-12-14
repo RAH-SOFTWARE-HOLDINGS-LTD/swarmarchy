@@ -53,6 +53,18 @@ if ! $FORCE; then
   fi
 fi
 
+# The swap file is the size of RAM and has to fit next to the system with room to spare;
+# otherwise hibernation stays off. Without this check a full disk left a swap line in fstab
+# for a file that was never created and a garbage resume_offset on every boot (2026-12-12
+# install on a 20G root with 15G of RAM).
+MEM_TOTAL_BYTES=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) * 1024 ))
+NEEDED_BYTES=$(( MEM_TOTAL_BYTES + 2 * 1024 ** 3 ))
+FREE_BYTES=$(df --output=avail -B1 / | tail -1)
+if (( FREE_BYTES < NEEDED_BYTES )); then
+  echo "Hibernation stays off: it needs $(( (NEEDED_BYTES + 1024 ** 3 - 1) / 1024 ** 3 ))G free for a swap file the size of RAM, and / has $(( FREE_BYTES / 1024 ** 3 ))G free."
+  exit 0
+fi
+
 SWAP_SUBVOLUME="/swap"
 
 # Create btrfs subvolume for swap
@@ -66,7 +78,11 @@ fi
 if ! sudo swaplabel "$SWAP_FILE" &>/dev/null; then
   echo "Creating swapfile in Btrfs subvolume"
   MEM_TOTAL_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo)k"
-  sudo btrfs filesystem mkswapfile -s "$MEM_TOTAL_KB" "$SWAP_FILE"
+  if ! sudo btrfs filesystem mkswapfile -s "$MEM_TOTAL_KB" "$SWAP_FILE"; then
+    sudo rm -f "$SWAP_FILE"
+    echo "Hibernation stays off: the swap file could not be created." >&2
+    exit 0
+  fi
 fi
 
 # Add swapfile to fstab
