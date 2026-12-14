@@ -35,9 +35,17 @@ build() { # <source dir>
   (cd "$dir" && sudo -u builder env PKGDEST="$out" makepkg -s --noconfirm "${arch_flag[@]}")
 }
 
-while read -r pkg; do
+# Each line is "<name> <AUR commit>" (see aur.txt): build that exact commit, so the published
+# versions only change when aur.txt does. A line without a commit builds the AUR's latest.
+while read -r pkg commit _; do
   [[ -z $pkg || $pkg == \#* ]] && continue
-  sudo -u builder git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "/home/builder/$pkg"
+  if [[ -n $commit && $commit != \#* ]]; then
+    sudo -u builder git clone -q "https://aur.archlinux.org/$pkg.git" "/home/builder/$pkg"
+    sudo -u builder git -C "/home/builder/$pkg" checkout -q "$commit"
+  else
+    echo "warning: $pkg is not pinned in $(basename "$aur_list"); building the AUR's latest" >&2
+    sudo -u builder git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "/home/builder/$pkg"
+  fi
   build "/home/builder/$pkg"
 done <"$aur_list"
 
