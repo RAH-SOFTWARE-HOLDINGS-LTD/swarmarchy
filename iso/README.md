@@ -19,11 +19,17 @@ run in this public repository: the ISO bundles the Qualcomm board firmware and A
    the format of `packages/aur.txt`.
 4. In the repository's Settings > Actions > General, allow GitHub Actions to create pull requests
    (the 4-monthly update opens one).
-5. Run **Build private packages (aarch64)** once. After that, **Try private package updates** runs
-   on 1 January, May and September, tests the newest versions and opens a pull request; merging a
-   scheduled one publishes a dated set `private-packages-YYYY.MM` (the last 3 are kept).
-6. Run **Build private ISO (aarch64)**. `package_set` picks the current packages or a dated set
-   (`YYYY.MM`) to rebuild an older ISO with that set's packages, kernel and swarmarchy commit. The
+5. Run **Build private packages (aarch64)** once.
+6. Every 1 January, May and September: the swarmarchy repo's **Try package updates** tests its
+   packages and publishes them as `packages-aarch64-candidate` (pull request 1). Six hours later
+   the private repository's **Try private package updates and test the complete ISO** builds the
+   complete ISO from that candidate, the newest brave/obsidian and the firmware, install-tests it,
+   and opens pull request 2 (or an issue if it failed).
+7. Run **Build private ISO (aarch64)** with `package_set = candidate`, install it on the laptop,
+   and if it works merge both pull requests. Merging a scheduled update publishes the dated sets
+   (`packages-aarch64-YYYY.MM`, `private-packages-YYYY.MM`, the last 3 kept).
+8. **Build private ISO** with `package_set` = `current` (default) builds today's ISO; a dated
+   `YYYY.MM` rebuilds an older one with that set's packages, kernel and swarmarchy commit. The
    `.iso` and its `.sha256` download from the run page for 1 day.
 
 ## Building the ISO locally (backup)

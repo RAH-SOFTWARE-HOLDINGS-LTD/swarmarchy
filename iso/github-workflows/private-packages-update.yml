@@ -1,22 +1,32 @@
-# Try the newest brave-bin and obsidian-appimage every 4 months (1 January, May and September) or
-# on demand, like the swarmarchy repo's packages-update.yml. TEMPLATE: copy it to the private
-# repository's .github/workflows/, next to private-packages.yml.
+# The 4-monthly update test of the COMPLETE Swarmarchy ISO: public packages, private packages and
+# board firmware together. Only a private repository has all three, so the full test lives here.
+# TEMPLATE: copy it to the private repository's .github/workflows/, next to private-packages.yml.
 #
-#   1. Build each package at the AUR's newest commit.
-#   2. Test that they install on Arch Linux ARM.
-#   3. Passed: open a pull request moving the pins in .github/private-packages.txt; verify and
-#      merge it, which publishes the set (private-packages.yml). A scheduled run's pull request
-#      is marked "scheduled" and also makes a dated set; one started by hand is "on demand".
-#      Failed: open an issue; the pins stay and the next run tries again.
+# Runs on 1 January, May and September at 12:00 UTC, 6 hours after the swarmarchy repo's
+# packages-update.yml, or on demand:
+#
+#   1. Build brave-bin and obsidian-appimage at the AUR's newest commits.
+#   2. Take the swarmarchy update candidate (release packages-aarch64-candidate, if that run
+#      published one in the last 3 days), or the current public set if there was no update.
+#   3. Build the complete ISO from them and the board firmware, exactly as build-iso.yml does.
+#   4. Install-test that ISO: install, from the ISO's own offline package repo, everything a default
+#      install gets (archinstall's packages and the swarmarchy base and other package lists,
+#      brave-bin and obsidian-appimage included), the way the installer does, and check that
+#      brave and obsidian are installed. The ISO is discarded; nothing is uploaded.
+#   5. Passed: publish the private packages as the release private-packages-candidate, and open a
+#      pull request moving the pins in .github/private-packages.txt (if they changed). Then run
+#      Build private ISO with package_set = candidate, install it on the laptop, and merge this
+#      pull request and the swarmarchy one.
+#      Failed: open an issue. Do not merge the swarmarchy pull request either.
 #
 # Opening the pull request needs "Allow GitHub Actions to create and approve pull requests"
 # (repository Settings > Actions > General).
 
-name: Try private package updates (aarch64)
+name: Try private package updates and test the complete ISO (aarch64)
 
 on:
   schedule:
-    - cron: "0 6 1 1,5,9 *"
+    - cron: "0 12 1 1,5,9 *"
   workflow_dispatch:
 
 permissions:
@@ -32,81 +42,203 @@ env:
 jobs:
   update:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 300
 
     steps:
       - uses: actions/checkout@v7
-
-      - name: Checkout swarmarchy (packages/build.sh)
-        uses: actions/checkout@v7
         with:
-          repository: ${{ env.SWARMARCHY_REPO }}
-          path: .swarmarchy
+          path: private
 
-      - name: Build the newest versions
+      # The ISO needs roughly 10-12 GB; the runner guarantees 14 GB.
+      - name: Free disk space and pick a scratch disk
         run: |
-          set -euxo pipefail
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/share/swift
+          scratch_parent=/
+          if mountpoint -q /mnt; then
+            root_free=$(df --output=avail -B1 / | tail -1)
+            mnt_free=$(df --output=avail -B1 /mnt | tail -1)
+            (( mnt_free > root_free )) && scratch_parent=/mnt
+          fi
+          scratch="${scratch_parent%/}/swarmarchy-update"
+          sudo mkdir -p "$scratch"/{candidate,work,localpkgs,cache,out,no-recipes}
+          sudo chown -R "$(id -u):$(id -g)" "$scratch"
+          echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
           echo "UPDATE=$(date -u +%Y.%m)" >>"$GITHUB_ENV"
           if [[ $GITHUB_EVENT_NAME == "schedule" ]]; then
             echo "KIND=scheduled" >>"$GITHUB_ENV"
           else
             echo "KIND=on demand" >>"$GITHUB_ENV"
           fi
-          mkdir -p /tmp/candidate /tmp/work /tmp/no-recipes
-          docker run --rm --platform linux/arm64 \
-            -e AUR_LATEST=1 -e VERSIONS_FILE=/work/versions.txt \
-            -v "${PWD}/.swarmarchy/packages:/packages:ro" \
-            -v "${PWD}/${PINS}:/pins.txt:ro" \
-            -v /tmp/no-recipes:/no-recipes:ro \
-            -v /tmp/candidate:/out \
-            -v /tmp/work:/work \
-            "${BUILD_IMAGE}" \
-            /packages/build.sh /no-recipes /out /pins.txt
-          cat /tmp/work/versions.txt
+          df -h / /mnt 2>/dev/null || true
 
-      - name: Compare with the pins
-        id: compare
-        run: |
-          set -euo pipefail
-          pinned() { grep -vE '^\s*#|^\s*$' "$1" | awk '{print $1, $2}' | sort; }
-          if diff <(pinned "$PINS") <(pinned /tmp/work/versions.txt) >/dev/null; then
-            echo "Every package is already at the AUR's newest commit; nothing to update."
-            echo "changed=false" >>"$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >>"$GITHUB_OUTPUT"
-          fi
-
-      - name: "Test: the packages install"
-        if: steps.compare.outputs.changed == 'true'
-        run: |
-          set -euxo pipefail
-          docker run --rm --platform linux/arm64 \
-            -v /tmp/candidate:/candidate:ro \
-            "${BUILD_IMAGE}" \
-            bash -euxo pipefail -c '
-              grep -q "^DisableSandbox" /etc/pacman.conf || sed -i "/^\[options\]/a DisableSandbox" /etc/pacman.conf
-              pacman-key --init && pacman-key --populate archlinuxarm
-              pacman -Sy
-              pacman -U --noconfirm --needed $(ls /candidate/*.pkg.tar.* | grep -v "\.sig$")'
-
-      - name: Open the update pull request
-        if: steps.compare.outputs.changed == 'true'
+      # Use the swarmarchy update candidate when its run published one recently; otherwise there
+      # was no public update, and the complete ISO is tested with the current public set.
+      - name: Find the swarmarchy candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          created=$(gh release view packages-aarch64-candidate -R "$SWARMARCHY_REPO" --json createdAt -q .createdAt 2>/dev/null || true)
+          if [[ -n $created ]] && (( $(date -u +%s) - $(date -u -d "$created" +%s) < 3 * 86400 )); then
+            echo "Swarmarchy candidate from $created"
+            echo "PACKAGE_SET=candidate" >>"$GITHUB_ENV"
+            echo "PUBLIC_REF=packages-aarch64-candidate" >>"$GITHUB_ENV"
+            echo "PUBLIC_CHANGED=true" >>"$GITHUB_ENV"
+          else
+            echo "No recent swarmarchy candidate: testing with the current public set."
+            echo "PACKAGE_SET=current" >>"$GITHUB_ENV"
+            echo "PUBLIC_REF=master" >>"$GITHUB_ENV"
+            echo "PUBLIC_CHANGED=false" >>"$GITHUB_ENV"
+          fi
+
+      - name: Checkout swarmarchy (with the iso/archiso submodule)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SWARMARCHY_REPO }}
+          ref: ${{ env.PUBLIC_REF }}
+          path: swarmarchy
+          submodules: recursive
+
+      - name: Build the newest private packages
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/arm64 \
+            -e AUR_LATEST=1 -e VERSIONS_FILE=/work/versions.txt \
+            -v "${GITHUB_WORKSPACE}/swarmarchy/packages:/packages:ro" \
+            -v "${GITHUB_WORKSPACE}/private/${PINS}:/pins.txt:ro" \
+            -v "${SCRATCH}/no-recipes:/no-recipes:ro" \
+            -v "${SCRATCH}/candidate:/out" \
+            -v "${SCRATCH}/work:/work" \
+            "${BUILD_IMAGE}" \
+            /packages/build.sh /no-recipes /out /pins.txt
+          find "${SCRATCH}/candidate" -maxdepth 1 -type f ! -name '*.pkg.tar.*' -delete
+          cat "${SCRATCH}/work/versions.txt"
+
+      - name: Compare with the pins
+        run: |
+          set -euo pipefail
+          pinned() { grep -vE '^\s*#|^\s*$' "$1" | awk '{print $1, $2}' | sort; }
+          if diff <(pinned "private/${PINS}") <(pinned "${SCRATCH}/work/versions.txt") >/dev/null; then
+            echo "PRIVATE_CHANGED=false" >>"$GITHUB_ENV"
+            echo "brave-bin and obsidian-appimage are already at the AUR's newest commits."
+          else
+            echo "PRIVATE_CHANGED=true" >>"$GITHUB_ENV"
+          fi
+
+      # On demand with nothing new anywhere, still test the complete ISO: that is the point of
+      # running it by hand. On schedule with nothing new, there is nothing to decide.
+      - name: Anything to test?
+        id: todo
+        run: |
+          if [[ $PUBLIC_CHANGED == "false" && $PRIVATE_CHANGED == "false" && $KIND == "scheduled" ]]; then
+            echo "Nothing changed, public or private."
+            echo "test=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "test=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Stage the private packages and the board firmware
+        if: steps.todo.outputs.test == 'true'
+        run: |
+          set -euo pipefail
+          cp "${SCRATCH}"/candidate/*.pkg.tar.* "${SCRATCH}/localpkgs/"
+          cp -a private/firmware "${SCRATCH}/localpkgs/firmware"
+          ls -l "${SCRATCH}/localpkgs"
+
+      # The same build as build-iso.yml: the complete ISO, private packages and firmware included.
+      - name: "Test: build the complete ISO"
+        if: steps.todo.outputs.test == 'true'
+        run: |
+          set -euxo pipefail
+          iso="${GITHUB_WORKSPACE}/swarmarchy/iso"
+          docker run --rm --privileged --platform linux/arm64 \
+            -e "ARCH=aarch64" \
+            -e "SWARMARCHY_INSTALLER_REPO=${SWARMARCHY_REPO}" \
+            -e "SWARMARCHY_INSTALLER_REF=${PUBLIC_REF}" \
+            -e "SWARMARCHY_PACKAGE_SET=${PACKAGE_SET}" \
+            -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
+            -v "${SCRATCH}/out:/out" \
+            -v "${SCRATCH}/cache:/var/cache" \
+            -v "${SCRATCH}/localpkgs:/localpkgs:ro" \
+            -v "${iso}/archiso:/archiso:ro" \
+            -v "${iso}/builder:/builder:ro" \
+            -v "${iso}/configs:/configs:ro" \
+            "${BUILD_IMAGE}" \
+            /builder/build-iso.sh
+          ls -lh "${SCRATCH}/out"
+
+      # What the installer does on the laptop: install from the ISO's offline repo only (no
+      # network repos), with the ISO's own pacman.conf. If a package is missing from the ISO,
+      # conflicts or fails to install, this fails the same way the install would.
+      - name: "Test: install from the ISO's offline repo"
+        if: steps.todo.outputs.test == 'true'
+        run: |
+          set -euxo pipefail
+          offline="${SCRATCH}/cache/airootfs/var/cache/swarmarchy/mirror/offline"
+          ls "$offline"/offline.db
+          docker run --rm --privileged --platform linux/arm64 \
+            -v "${offline}:/var/cache/swarmarchy/mirror/offline:ro" \
+            -v "${GITHUB_WORKSPACE}/swarmarchy:/swarmarchy:ro" \
+            "${BUILD_IMAGE}" \
+            bash -euxo pipefail -c '
+              pacman-key --init && pacman-key --populate archlinuxarm
+              pacman -Sy --noconfirm --disable-sandbox --needed arch-install-scripts
+              strip() { grep -vE "^[[:space:]]*#|^[[:space:]]*$" "$1" | awk "{print \$1}"; }
+              pkgs=($(strip /swarmarchy/iso/builder/archinstall.packages)
+                    $(strip /swarmarchy/install/swarmarchy-base.packages)
+                    $(strip /swarmarchy/install/swarmarchy-other.packages)
+                    brave-bin obsidian-appimage)
+              conf=/swarmarchy/iso/configs/pacman-offline.conf
+              # Packages that are in no repo are installed by yay after first boot, as on the
+              # laptop; the install must not depend on them.
+              mkdir -p /tmp/db
+              pacman --config "$conf" --dbpath /tmp/db --disable-sandbox -Sy
+              available=()
+              for p in "${pkgs[@]}"; do
+                pacman --config "$conf" --dbpath /tmp/db -Sddp "$p" &>/dev/null && available+=("$p") ||
+                  echo "not in the ISO (installed later by yay): $p"
+              done
+              mkdir -p /target
+              pacstrap -C "$conf" /target "${available[@]}"
+              pacman --root /target -Q brave-bin obsidian-appimage'
+          sudo rm -rf "${SCRATCH}/out" "${SCRATCH}/cache"
+
+      - name: Publish the private candidate set
+        if: steps.todo.outputs.test == 'true' && env.PRIVATE_CHANGED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=private-packages-candidate
+          gh release view "$tag" >/dev/null 2>&1 && gh release delete "$tag" --cleanup-tag --yes
+          gh release create "$tag" --prerelease --title "Private packages: update candidate ${UPDATE} (${KIND})" \
+            --notes "Tested candidate of the ${UPDATE} update. Private: do not publish."
+          gh release upload "$tag" "${SCRATCH}"/candidate/* --clobber
+
+      - name: Open the update pull request
+        if: steps.todo.outputs.test == 'true' && env.PRIVATE_CHANGED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd private
           branch="private-packages-update-${KIND// /-}-${UPDATE}"
-          { grep -E '^\s*#|^\s*$' "$PINS"; cat /tmp/work/versions.txt; } >pins.new
+          { grep -E '^\s*#|^\s*$' "$PINS"; cat "${SCRATCH}/work/versions.txt"; } >pins.new
           body=$({
-            echo "Tested in run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}: the packages build and install."
+            echo "Run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} built the complete ISO"
+            echo "(swarmarchy package set: ${PACKAGE_SET}, private packages below, board firmware) and install-tested it."
             echo
             echo "| Package | Pinned | New |"
             echo "|---|---|---|"
             join <(grep -vE '^\s*#|^\s*$' "$PINS" | awk '{print $1, $NF}' | sort) \
-                 <(awk '{print $1, $NF}' /tmp/work/versions.txt | sort) |
+                 <(awk '{print $1, $NF}' "${SCRATCH}/work/versions.txt" | sort) |
               awk '$2 != $3 {printf "| %s | %s | %s |\n", $1, $2, $3}'
             echo
-            echo "Merging publishes the new set (private-packages.yml)."
+            echo "Before merging: Build private ISO with package_set = candidate and install it on the laptop."
+            echo "Then merge this and the swarmarchy pull request (if there is one)."
           })
           mv pins.new "$PINS"
           git config user.name "github-actions[bot]"
@@ -117,10 +249,20 @@ jobs:
           gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
             --title "Private package update ${UPDATE} (${KIND})" --body "$body"
 
+      - name: Summary
+        if: steps.todo.outputs.test == 'true'
+        run: |
+          {
+            echo "### Complete ISO test passed"
+            echo "Swarmarchy package set: ${PACKAGE_SET} (ref ${PUBLIC_REF}); private packages changed: ${PRIVATE_CHANGED}."
+            echo "Next: Build private ISO with package_set = candidate, install it on the laptop, then merge the pull request(s)."
+          } >>"$GITHUB_STEP_SUMMARY"
+
       - name: Report a failed update
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh issue create --title "Private package update $(date -u +%Y.%m) failed" --body \
-            "The update candidate failed in ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. The pins were not changed; the next run tries again."
+          gh issue create --title "Complete ISO test $(date -u +%Y.%m) failed" --body \
+            "The update test failed in ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Nothing was published. Do not merge the swarmarchy package update pull request either; the next run tries again."

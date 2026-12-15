@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       package_set:
-        description: "Package set: current, or a dated set YYYY.MM (the last 3 scheduled updates are kept)"
+        description: "Package set: current, candidate (the tested update, before you merge it), or a dated set YYYY.MM (last 3 kept)"
         required: false
         default: "current"
       ref:
@@ -91,7 +91,10 @@ jobs:
           set -euo pipefail
           sudo chown "$(id -u):$(id -g)" "${SCRATCH}/localpkgs"
           release=private-packages
-          if [[ $PACKAGE_SET != "current" ]]; then
+          if [[ $PACKAGE_SET == "candidate" ]]; then
+            # The private candidate if the update changed brave/obsidian, else the current set.
+            gh release view private-packages-candidate >/dev/null 2>&1 && release=private-packages-candidate
+          elif [[ $PACKAGE_SET != "current" ]]; then
             # The private set of the same update, or the newest before it if that month's
             # private update did not pass.
             release=$(gh release list --limit 200 --json tagName -q '.[].tagName' |

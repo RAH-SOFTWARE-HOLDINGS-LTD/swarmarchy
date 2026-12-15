@@ -1,17 +1,22 @@
 # Try the newest versions of the [swarmarchy] AUR packages, every 4 months (1 January, May and
 # September) or on demand. packages/aur.txt pins each package to an AUR commit, so nothing
-# upstream reaches the ISO or installed machines until this has tested it and the pin moves.
+# upstream reaches the ISO or installed machines until it has been tested and the pin moves.
 #
 #   1. Build every AUR package at its newest commit.
-#   2. Test the candidate: all packages install together; the Limine tools still write boot
-#      entries a Snapdragon X laptop can boot (packages/test-boot-entries.sh); a full ISO builds
-#      with them. The ISO is built inside the job and discarded; nothing is uploaded.
-#   3. Passed: open a pull request moving the pins in aur.txt, listing old and new versions.
-#      Verify it (an install test) and merge it; merging publishes the set (packages.yml).
-#      A scheduled run's pull request is marked "scheduled": merging it also makes a dated set
-#      and rotates out the oldest of the 3. One from a run started by hand is marked "on demand"
-#      and only updates the current set, so the dated sets stay January, May and September.
-#      Failed: open an issue saying what failed. The pins stay; the next run tries again.
+#   2. Test: all packages install together; the Limine tools still write boot entries a
+#      Snapdragon X laptop can boot (packages/test-boot-entries.sh).
+#   3. Passed: open a pull request moving the pins in aur.txt, and publish the tested packages,
+#      with today's kernel, as the release packages-aarch64-candidate (tagged at the pull
+#      request's commit). Failed: open an issue; the pins stay and the next run tries again.
+#
+# The complete ISO, with the private packages and the board firmware, can only be built in the
+# private repository. Its update run (private-packages-update.yml, 6 hours later) builds that ISO
+# from this candidate and install-tests it. Merge this pull request only after that passed and
+# after your own install test: Build private ISO with package_set = candidate.
+#
+# A scheduled run's pull request is marked "scheduled": merging it also makes a dated set
+# (packages.yml) and rotates out the oldest of the 3. One started by hand is marked "on demand"
+# and only updates the current set.
 #
 # Opening the pull request needs "Allow GitHub Actions to create and approve pull requests"
 # (repository Settings > Actions > General).
@@ -41,8 +46,7 @@ jobs:
         with:
           submodules: recursive
 
-      # The full ISO test needs roughly 10-12 GB; the runner guarantees 14 GB.
-      - name: Free disk space and pick a scratch disk
+      - name: Pick a scratch disk
         run: |
           set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
@@ -54,7 +58,7 @@ jobs:
             (( mnt_free > root_free )) && scratch_parent=/mnt
           fi
           scratch="${scratch_parent%/}/swarmarchy-update"
-          sudo mkdir -p "$scratch/candidate" "$scratch/cache" "$scratch/iso" "$scratch/work"
+          sudo mkdir -p "$scratch/candidate" "$scratch/kernel" "$scratch/work"
           sudo chown -R "$(id -u):$(id -g)" "$scratch"
           echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
           echo "UPDATE=$(date -u +%Y.%m)" >>"$GITHUB_ENV"
@@ -113,31 +117,6 @@ jobs:
             "${BUILD_IMAGE}" \
             /repo/packages/test-boot-entries.sh /repo /candidates
 
-      # The ISO build reads [swarmarchy] from the candidate instead of the release. No private
-      # packages or firmware here: those belong to the private repository's ISO workflow.
-      - name: "Test: a full ISO builds"
-        if: steps.compare.outputs.changed == 'true'
-        run: |
-          set -euxo pipefail
-          cp -r iso/configs "${SCRATCH}/configs"
-          sed -i 's|^Server = https://github.com/RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy/releases/download/packages-\$arch$|Server = file:///candidate|' \
-            "${SCRATCH}/configs/pacman-online.conf"
-          grep -q '^Server = file:///candidate$' "${SCRATCH}/configs/pacman-online.conf"
-          docker run --rm --privileged --platform linux/arm64 \
-            -e "ARCH=aarch64" \
-            -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
-            -v "${SCRATCH}/iso:/out" \
-            -v "${SCRATCH}/cache:/var/cache" \
-            -v "${SCRATCH}/candidate:/candidate:ro" \
-            -v "${GITHUB_WORKSPACE}:/swarmarchy:ro" \
-            -v "${GITHUB_WORKSPACE}/iso/archiso:/archiso:ro" \
-            -v "${GITHUB_WORKSPACE}/iso/builder:/builder:ro" \
-            -v "${SCRATCH}/configs:/configs:ro" \
-            "${BUILD_IMAGE}" \
-            /builder/build-iso.sh
-          ls -lh "${SCRATCH}/iso"
-          sudo rm -rf "${SCRATCH}/iso" "${SCRATCH}/cache"
-
       - name: Open the update pull request
         if: steps.compare.outputs.changed == 'true'
         env:
@@ -149,7 +128,7 @@ jobs:
           { grep -E '^\s*#|^\s*$' packages/aur.txt; cat "${SCRATCH}/work/versions.txt"; } >aur.new
           body=$({
             echo "Tested in run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}:"
-            echo "all packages install together, the Snapdragon boot entries are right, and a full ISO builds."
+            echo "all packages install together and the Snapdragon boot entries are right."
             echo
             echo "| Package | Pinned | New |"
             echo "|---|---|---|"
@@ -157,7 +136,12 @@ jobs:
                  <(awk '{print $1, $NF}' "${SCRATCH}/work/versions.txt" | sort) |
               awk '$2 != $3 {printf "| %s | %s | %s |\n", $1, $2, $3}'
             echo
-            echo "Before merging: build an ISO from this branch and install it (the tests cannot boot real hardware)."
+            echo "The packages are published as the release packages-aarch64-candidate."
+            echo
+            echo "Before merging:"
+            echo "1. Wait for the private repository's update run (6 hours later): it builds the complete ISO, with the private packages and firmware, from this candidate and install-tests it."
+            echo "2. Build private ISO with package_set = candidate, and install it on the laptop."
+            echo
             echo "Merging publishes the new set (packages.yml)."
           })
           mv aur.new packages/aur.txt
@@ -168,6 +152,26 @@ jobs:
           git push --force origin "$branch"
           gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
             --title "Package update ${UPDATE} (${KIND})" --body "$body"
+
+      # Replaces the previous candidate. Tagged at the pull request's commit, so an ISO built from
+      # it (package_set = candidate) also gets that commit's swarmarchy.
+      - name: Publish the candidate set
+        if: steps.compare.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          docker run --rm --platform linux/arm64 \
+            -v "${GITHUB_WORKSPACE}/packages:/packages:ro" \
+            -v "${SCRATCH}/kernel:/out" \
+            "${BUILD_IMAGE}" \
+            /packages/snapshot-kernel.sh /out
+          tag=packages-aarch64-candidate
+          gh release view "$tag" >/dev/null 2>&1 && gh release delete "$tag" --cleanup-tag --yes
+          gh release create "$tag" --target "$(git rev-parse HEAD)" --prerelease \
+            --title "Swarmarchy packages: update candidate ${UPDATE} (${KIND})" \
+            --notes "Tested candidate of the ${UPDATE} update; not published until its pull request is merged. Kernel: $(head -1 "${SCRATCH}/kernel/KERNEL-SOURCE.txt")"
+          gh release upload "$tag" "${SCRATCH}"/candidate/* "${SCRATCH}"/kernel/* --clobber
 
       - name: Report a failed update
         if: failure()
