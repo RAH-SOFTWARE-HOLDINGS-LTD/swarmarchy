@@ -1,71 +1,115 @@
-# Swarmarchy ISO build (aarch64 / Snapdragon X Elite) -- TEMPLATE, does not run here
+# Workflow 3 of 3: build and test the Swarmarchy ISO (aarch64 / Snapdragon X Elite) -- TEMPLATE
 #
-# Copy this file into a PRIVATE repository's .github/workflows/ and put the board firmware in
-# that repository's firmware/ folder (see README.md, "Building the ISO in GitHub Actions"). It is
-# kept outside .github/workflows on purpose: the ISO bundles what must never be published -- the
-# Qualcomm board firmware and the AUR packages brave-bin and obsidian-appimage, whose licences
-# allow personal use only -- and anyone who can read a repository can download its artifacts.
+# Copy this file into a PRIVATE repository's .github/workflows/, next to private-packages.yml
+# (workflow 1), and put the board firmware in that repository's firmware/ folder (see README.md).
+# The ISO bundles what must never be published -- the Qualcomm board firmware and brave-bin and
+# obsidian-appimage, whose licences allow personal use only -- and anyone who can read a
+# repository can download its artifacts.
 #
-# It checks out the public swarmarchy repo (the builder is its iso/) and runs the same privileged Arch Linux
-# ARM container. The extras reach the build the way they do in a local swarmarchy-iso-make build,
-# through /localpkgs: build-iso.sh copies /localpkgs/firmware into the ISO and puts the
-# /localpkgs packages into its offline repo. No FIRMWARE partition is needed at install time.
+# Two ways to run it:
+#
+#   Build + test (scheduled, or by hand with "from" empty)
+#     Builds the ISO from the brave-obsidian release (workflow 1), the swarmarchy-packages
+#     release (workflow 2, swarmarchy repo), today's Arch Linux ARM kernel and firmware, and the
+#     board firmware, then tests that it installs. Passed: saves all of that as the release
+#     iso-YYYY.MM (by hand: iso-YYYY.MM-manual, only 1 kept), and the ISO is downloadable from
+#     the run page for 1 day.
+#     Scheduled: 1 March, July and November, retried on the 8th, 15th, 22nd and 29th until that
+#     month's iso-YYYY.MM exists; it uses that month's releases 1 and 2. The last 3 are kept.
+#     By hand: uses the newest releases 1 and 2 (a -manual one if you just made it).
+#
+#   Rebuild a saved ISO (by hand, "from" = YYYY.MM or YYYY.MM-manual)
+#     Rebuilds the ISO from the release iso-<from>: the same packages, kernel, firmware and
+#     swarmarchy commit. Packages from Arch Linux ARM are today's. Nothing is saved; the ISO is
+#     downloadable from the run page for 1 day.
 
 name: Build private ISO (aarch64)
 
 on:
+  schedule:
+    - cron: "0 12 1,8,15,22,29 3,7,11 *"
   workflow_dispatch:
     inputs:
-      package_set:
-        description: "Package set: current, candidate (the tested update, before you merge it), or a dated set YYYY.MM (last 3 kept)"
-        required: false
-        default: "current"
-      ref:
-        description: "swarmarchy git ref (branch/tag). Empty: master for current, or the commit the dated set was built from"
+      from:
+        description: "Empty: build + test from the newest packages. YYYY.MM or YYYY.MM-manual: rebuild that saved ISO"
         required: false
         default: ""
+      ref:
+        description: "Build + test only: swarmarchy branch to build the installer from"
+        required: false
+        default: "master"
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   # Same image as swarmarchy-iso-make: the maintained aarch64 Arch Linux ARM image.
   BUILD_IMAGE: "menci/archlinuxarm:latest"
-  SWARMARCHY_INSTALLER_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
-  # A dated set packages-aarch64-YYYY.MM is tagged at the swarmarchy commit it was built from.
-  PACKAGE_SET: ${{ inputs.package_set || 'current' }}
-  SWARMARCHY_INSTALLER_REF: ${{ inputs.ref || ((inputs.package_set && inputs.package_set != 'current') && format('packages-aarch64-{0}', inputs.package_set)) || 'master' }}
+  SWARMARCHY_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
+  KEEP: "3"
 
 jobs:
   build-iso:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+    timeout-minutes: 300
 
     steps:
-      # Only firmware/ from the private repository; the rest of it has nothing to do with the build.
-      - name: Checkout firmware from this repository
-        uses: actions/checkout@v7
-        with:
-          path: private
-          sparse-checkout: |
-            /firmware/
-          sparse-checkout-cone-mode: false
-
-      - name: Checkout swarmarchy (with the iso/archiso submodule)
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ env.SWARMARCHY_INSTALLER_REPO }}
-          ref: ${{ env.SWARMARCHY_INSTALLER_REF }}
-          path: swarmarchy
-          submodules: recursive
-
-      # The runner guarantees only 14 GB of SSD; a build needs roughly 10-12 GB (1.5 GB offline
-      # mirror, the unpacked live root, a 2.4 GB squashfs and the ISO). Drop preinstalled
-      # toolchains this job never uses, then build on whichever disk has the most room.
-      - name: Free disk space and pick a scratch disk
+      - name: What to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FROM: ${{ inputs.from }}
+          REF: ${{ inputs.ref || 'master' }}
         run: |
           set -euo pipefail
-          df -h / /mnt 2>/dev/null || true
+          month=$(date -u +%Y.%m)
+          newest() { # <prefix> [-R repo]: the newest release whose tag starts with <prefix>
+            gh release list --limit 200 --json tagName,createdAt "${@:2}" \
+              -q "[.[] | select(.tagName | startswith(\"$1\"))] | sort_by(.createdAt) | last | .tagName // empty"
+          }
+          if [[ -n $FROM ]]; then
+            gh release view "iso-${FROM}" >/dev/null 2>&1 ||
+              { echo "No release iso-${FROM}. Saved ISOs: $(gh release list --json tagName -q '.[].tagName' | grep '^iso-' | tr '\n' ' ')" >&2; exit 1; }
+            echo "MODE=rebuild" >>"$GITHUB_ENV"
+            echo "NAME=${FROM}" >>"$GITHUB_ENV"
+            echo "run=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ $GITHUB_EVENT_NAME == "schedule" ]]; then
+            name="$month"
+            if gh release view "iso-${name}" >/dev/null 2>&1; then
+              echo "iso-${name} already passed this month: nothing to do."
+              echo "run=false" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+            brave="brave-obsidian-${month}"
+            public="swarmarchy-packages-${month}"
+          else
+            name="${month}-manual"
+            brave=$(newest brave-obsidian-)
+            public=$(newest swarmarchy-packages- -R "$SWARMARCHY_REPO")
+          fi
+          [[ -n $brave ]] && gh release view "$brave" >/dev/null 2>&1 ||
+            { echo "Release ${brave:-brave-obsidian-*} is missing: run 'Build brave + obsidian (aarch64)'." >&2; exit 1; }
+          [[ -n $public ]] && gh release view "$public" -R "$SWARMARCHY_REPO" >/dev/null 2>&1 ||
+            { echo "Release ${public:-swarmarchy-packages-*} is missing in ${SWARMARCHY_REPO}: run its 'Publish packages (aarch64)'." >&2; exit 1; }
+          echo "Building iso-${name} from ${brave} and ${public}, swarmarchy ${REF}"
+          {
+            echo "MODE=test"
+            echo "NAME=${name}"
+            echo "BRAVE_RELEASE=${brave}"
+            echo "PUBLIC_RELEASE=${public}"
+            echo "SWARMARCHY_REF=${REF}"
+          } >>"$GITHUB_ENV"
+          echo "run=true" >>"$GITHUB_OUTPUT"
+
+      # The runner guarantees only 14 GB of SSD; a build needs roughly 10-12 GB. Drop preinstalled
+      # toolchains this job never uses, then build on whichever disk has the most room.
+      - name: Free disk space and pick a scratch disk
+        if: steps.plan.outputs.run == 'true'
+        run: |
+          set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache /usr/share/swift
           scratch_parent=/
@@ -75,95 +119,193 @@ jobs:
             (( mnt_free > root_free )) && scratch_parent=/mnt
           fi
           scratch="${scratch_parent%/}/swarmarchy-build"
-          sudo mkdir -p "$scratch/cache" "$scratch/out" "$scratch/localpkgs"
-          sudo chown "$(id -u):$(id -g)" "$scratch/out"
+          sudo mkdir -p "$scratch"/{cache,out,localpkgs,repos/swarmarchy,repos/kernel,saved}
+          sudo chown -R "$(id -u):$(id -g)" "$scratch"
           echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
-          echo "Building in $scratch"
           df -h / /mnt 2>/dev/null || true
 
-      # brave-bin and obsidian-appimage come prebuilt from this repository's private release,
-      # filled monthly by private-packages.yml (run it once first if the release is missing).
-      - name: Download the private packages
+      # Rebuild: everything comes from the saved release.
+      - name: "Rebuild: unpack iso-${{ env.NAME }}"
+        if: steps.plan.outputs.run == 'true' && env.MODE == 'rebuild'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          sudo chown "$(id -u):$(id -g)" "${SCRATCH}/localpkgs"
-          release=private-packages
-          if [[ $PACKAGE_SET == "candidate" ]]; then
-            # The private candidate if the update changed brave/obsidian, else the current set.
-            gh release view private-packages-candidate >/dev/null 2>&1 && release=private-packages-candidate
-          elif [[ $PACKAGE_SET != "current" ]]; then
-            # The private set of the same update, or the newest before it if that month's
-            # private update did not pass.
-            release=$(gh release list --limit 200 --json tagName -q '.[].tagName' |
-              grep -E '^private-packages-[0-9]{4}\.[0-9]{2}$' |
-              awk -v want="private-packages-${PACKAGE_SET}" '$0 <= want' | sort | tail -1)
-            [[ -n $release ]] || { echo "No private package set from ${PACKAGE_SET} or earlier." >&2; exit 1; }
-          fi
-          echo "Private packages: $release"
-          gh release download "$release" -D "${SCRATCH}/localpkgs" ||
-            { echo "No $release release: run 'Build private packages (aarch64)' first." >&2; exit 1; }
-          ls -l "${SCRATCH}/localpkgs"
+          cd "${SCRATCH}/saved"
+          gh release download "iso-${NAME}"
+          cat SOURCE.txt
+          tar -xf swarmarchy-packages.tar -C "${SCRATCH}/repos/swarmarchy"
+          tar -xf kernel.tar -C "${SCRATCH}/repos/kernel"
+          tar -xf brave-obsidian.tar -C "${SCRATCH}/localpkgs"
+          tar -xzf firmware.tar.gz -C "${SCRATCH}/localpkgs"
+          echo "SWARMARCHY_REF=$(awk '/^swarmarchy commit:/ {print $3}' SOURCE.txt)" >>"$GITHUB_ENV"
 
-      - name: Stage the board firmware
+      - name: Checkout swarmarchy (with the iso/archiso submodule)
+        if: steps.plan.outputs.run == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SWARMARCHY_REPO }}
+          ref: ${{ env.SWARMARCHY_REF }}
+          path: swarmarchy
+          submodules: recursive
+
+      - name: "Build + test: checkout the board firmware"
+        if: steps.plan.outputs.run == 'true' && env.MODE == 'test'
+        uses: actions/checkout@v7
+        with:
+          path: private
+          sparse-checkout: |
+            /firmware/
+          sparse-checkout-cone-mode: false
+
+      - name: "Build + test: download the packages, kernel and firmware"
+        if: steps.plan.outputs.run == 'true' && env.MODE == 'test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          sudo cp -a private/firmware "${SCRATCH}/localpkgs/firmware"
-          sudo find "${SCRATCH}/localpkgs" -maxdepth 1 -printf '%f\n'
+          set -euxo pipefail
+          gh release download "$PUBLIC_RELEASE" -R "$SWARMARCHY_REPO" -D "${SCRATCH}/repos/swarmarchy"
+          gh release download "$BRAVE_RELEASE" -D "${SCRATCH}/localpkgs"
+          cp -a private/firmware "${SCRATCH}/localpkgs/firmware"
+          docker run --rm --platform linux/arm64 \
+            -v "${GITHUB_WORKSPACE}/swarmarchy/packages:/packages:ro" \
+            -v "${SCRATCH}/repos/kernel:/out" \
+            "${BUILD_IMAGE}" \
+            /packages/snapshot-kernel.sh /out
+          echo "SWARMARCHY_COMMIT=$(git -C swarmarchy rev-parse HEAD)" >>"$GITHUB_ENV"
 
-      # /var/cache holds everything large the builder writes (the copied releng profile, the
-      # offline mirror, pacman's package cache and mkarchiso's work dir), so it goes on the
-      # scratch disk instead of the container's overlay on /.
-      - name: Build ISO in privileged Arch Linux ARM container
+      # /var/cache holds everything large the builder writes, so it goes on the scratch disk.
+      - name: Build the ISO
+        if: steps.plan.outputs.run == 'true'
         run: |
           set -euxo pipefail
           iso="${GITHUB_WORKSPACE}/swarmarchy/iso"
           docker run --rm --privileged --platform linux/arm64 \
             -e "ARCH=aarch64" \
-            -e "SWARMARCHY_INSTALLER_REPO=${SWARMARCHY_INSTALLER_REPO}" \
-            -e "SWARMARCHY_INSTALLER_REF=${SWARMARCHY_INSTALLER_REF}" \
-            -e "SWARMARCHY_PACKAGE_SET=${PACKAGE_SET}" \
             -e "HOST_UID=$(id -u)" \
             -e "HOST_GID=$(id -g)" \
             -v "${SCRATCH}/out:/out" \
             -v "${SCRATCH}/cache:/var/cache" \
             -v "${SCRATCH}/localpkgs:/localpkgs:ro" \
+            -v "${SCRATCH}/repos:/repos:ro" \
+            -v "${GITHUB_WORKSPACE}/swarmarchy:/swarmarchy:ro" \
             -v "${iso}/archiso:/archiso:ro" \
             -v "${iso}/builder:/builder:ro" \
             -v "${iso}/configs:/configs:ro" \
             "${BUILD_IMAGE}" \
             /builder/build-iso.sh
 
-      - name: Disk usage after build
-        if: always()
+      # What the installer does on the laptop: install from the ISO's offline repo only, with the
+      # ISO's own pacman.conf. If a package is missing from the ISO, conflicts or fails to
+      # install, this fails the same way the install would.
+      - name: "Test: install from the ISO's offline repo"
+        if: steps.plan.outputs.run == 'true' && env.MODE == 'test'
         run: |
-          df -h / /mnt 2>/dev/null || true
-          sudo du -sh "${SCRATCH}/cache" "${SCRATCH}/out" 2>/dev/null || true
+          set -euxo pipefail
+          offline="${SCRATCH}/cache/airootfs/var/cache/swarmarchy/mirror/offline"
+          ls "$offline"/offline.db
+          docker run --rm --privileged --platform linux/arm64 \
+            -v "${offline}:/var/cache/swarmarchy/mirror/offline:ro" \
+            -v "${GITHUB_WORKSPACE}/swarmarchy:/swarmarchy:ro" \
+            "${BUILD_IMAGE}" \
+            bash -euxo pipefail -c '
+              pacman-key --init && pacman-key --populate archlinuxarm
+              pacman -Sy --noconfirm --disable-sandbox --needed arch-install-scripts
+              strip() { grep -vE "^[[:space:]]*#|^[[:space:]]*$" "$1" | awk "{print \$1}"; }
+              pkgs=($(strip /swarmarchy/iso/builder/archinstall.packages)
+                    $(strip /swarmarchy/install/swarmarchy-base.packages)
+                    $(strip /swarmarchy/install/swarmarchy-other.packages)
+                    brave-bin obsidian-appimage)
+              conf=/swarmarchy/iso/configs/pacman-offline.conf
+              # Packages in no repo are installed by yay after first boot, as on the laptop.
+              mkdir -p /tmp/db
+              pacman --config "$conf" --dbpath /tmp/db --disable-sandbox -Sy
+              available=()
+              for p in "${pkgs[@]}"; do
+                pacman --config "$conf" --dbpath /tmp/db -Sddp "$p" &>/dev/null && available+=("$p") ||
+                  echo "not in the ISO (installed later by yay): $p"
+              done
+              mkdir -p /target
+              pacstrap -C "$conf" /target "${available[@]}"
+              pacman --root /target -Q brave-bin obsidian-appimage'
 
-      # Same naming as swarmarchy-iso-make: <mkarchiso name>-<layer ref>.iso.
-      - name: Name the ISO after the layer ref and checksum it
+      # The install must also boot: limine-mkinitcpio-hook 1.41.0 once wrote entries a Snapdragon
+      # laptop cannot boot (2026-12-12).
+      - name: "Test: Snapdragon boot entries"
+        if: steps.plan.outputs.run == 'true' && env.MODE == 'test'
+        run: |
+          set -euxo pipefail
+          docker run --rm --privileged --platform linux/arm64 \
+            -v "${GITHUB_WORKSPACE}/swarmarchy:/repo:ro" \
+            -v "${SCRATCH}/repos/swarmarchy:/candidates:ro" \
+            "${BUILD_IMAGE}" \
+            /repo/packages/test-boot-entries.sh /repo /candidates
+
+      - name: Name the ISO and checksum it
+        if: steps.plan.outputs.run == 'true'
         run: |
           set -euo pipefail
           cd "${SCRATCH}/out"
           iso=$(ls -t ./*.iso | head -n1)
-          iso="${iso#./}"
-          named="${iso%.iso}-${SWARMARCHY_INSTALLER_REF//\//-}.iso"
-          [[ $PACKAGE_SET != "current" && $SWARMARCHY_INSTALLER_REF != packages-aarch64-* ]] &&
-            named="${named%.iso}-set-${PACKAGE_SET}.iso"
+          named="swarmarchy-iso-${NAME}.iso"
           mv "$iso" "$named"
           sha256sum "$named" >"$named.sha256"
           echo "ISO_FILE=${SCRATCH}/out/$named" >>"$GITHUB_ENV"
           ls -lh
-          cat "$named.sha256"
+
+      # Passed: save everything the ISO was built from, so it can be rebuilt later ("from").
+      - name: "Build + test passed: save iso-${{ env.NAME }}"
+        if: steps.plan.outputs.run == 'true' && env.MODE == 'test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "${SCRATCH}/saved"
+          tar -cf swarmarchy-packages.tar -C "${SCRATCH}/repos/swarmarchy" .
+          tar -cf kernel.tar -C "${SCRATCH}/repos/kernel" .
+          tar -cf brave-obsidian.tar -C "${SCRATCH}/localpkgs" --exclude=./firmware .
+          tar -czf firmware.tar.gz -C "${SCRATCH}/localpkgs" firmware
+          {
+            echo "swarmarchy commit: ${SWARMARCHY_COMMIT} (${SWARMARCHY_REF})"
+            echo "swarmarchy packages: ${PUBLIC_RELEASE}"
+            echo "brave + obsidian: ${BRAVE_RELEASE}"
+            echo "kernel: $(head -1 "${SCRATCH}/repos/kernel/KERNEL-SOURCE.txt")"
+            echo "tested in: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } >SOURCE.txt
+          cat SOURCE.txt
+          if [[ $NAME == *-manual ]]; then
+            gh release list --limit 200 --json tagName -q '.[].tagName' |
+              grep -E '^iso-[0-9]{4}\.[0-9]{2}-manual$' |
+              while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+          fi
+          gh release create "iso-${NAME}" --latest --title "Swarmarchy ISO ${NAME} (tested)" \
+            --notes "$(cat SOURCE.txt)
+
+          Rebuild this ISO: run 'Build private ISO (aarch64)' with from = ${NAME}. Private: do not publish."
+          gh release upload "iso-${NAME}" ./*
+          gh release list --limit 200 --json tagName -q '.[].tagName' |
+            grep -E '^iso-[0-9]{4}\.[0-9]{2}$' | sort -r | tail -n +$((KEEP + 1)) |
+            while read -r old; do
+              echo "Deleting $old"
+              gh release delete "$old" --cleanup-tag --yes
+            done
+
+      # A failed run must not leave a half-uploaded release: the retries skip a month whose
+      # iso release exists.
+      - name: Remove a half-made release
+        if: failure() && env.MODE == 'test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release delete "iso-${NAME}" --cleanup-tag --yes || true
 
       # archive: false uploads the file as-is, so the download is the .iso itself, not a .zip.
-      # It takes exactly one file per upload, hence two steps; each artifact is named after its
-      # file. overwrite: re-running the job in the same run reuses those names.
-      # retention-days: 1 is the shortest GitHub allows (whole days only); the files are
-      # downloadable as soon as the run finishes.
+      # retention-days: 1 is the shortest GitHub allows.
       - name: Upload ISO
+        if: steps.plan.outputs.run == 'true'
         uses: actions/upload-artifact@v7
         with:
           path: ${{ env.ISO_FILE }}
@@ -173,6 +315,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload ISO checksum
+        if: steps.plan.outputs.run == 'true'
         uses: actions/upload-artifact@v7
         with:
           path: ${{ env.ISO_FILE }}.sha256

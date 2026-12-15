@@ -2,9 +2,9 @@
 # Packages that are AUR-only on a generic Arch ARM base (walker, the elephant stack,
 # mise-bin, ...) need yay available before base.sh runs.
 
-# The [swarmarchy] package repo: the GitHub Release built by .github/workflows/packages.yml.
+# The [swarmarchy] package repo: the newest GitHub Release built by .github/workflows/packages.yml.
 # Overridable; the ISO build reads the same address from swarmarchy-iso's pacman-online.conf.
-SWARMARCHY_PKG_URL="${SWARMARCHY_PKG_URL:-https://github.com/RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy/releases/download/packages-$(uname -m)}"
+SWARMARCHY_PKG_URL="${SWARMARCHY_PKG_URL:-https://github.com/RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy/releases/latest/download}"
 
 # Resolve yay's exact package filename from the repo database. It must be read, not
 # constructed: the published package is .pkg.tar.xz, so assuming .pkg.tar.zst would

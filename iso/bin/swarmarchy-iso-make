@@ -7,13 +7,13 @@
 #
 # Like the CI build, the ISO bundles what must not be published, passed in as /localpkgs:
 #   SWARMARCHY_FIRMWARE_DIR  the board firmware folder (firmware/x1e80100/LENOVO/83ED/... layout)
-#   SWARMARCHY_PRIVATE_REPO  the private GitHub repository whose "private-packages" release holds
-#                            brave-bin and obsidian-appimage (downloaded with gh), or instead
+#   SWARMARCHY_PRIVATE_REPO  the private GitHub repository whose newest brave-obsidian-* release
+#                            holds brave-bin and obsidian-appimage (downloaded with gh), or instead
 #   SWARMARCHY_PRIVATE_PKGS_DIR  a local folder that already holds those two packages
 # The result must stay private.
 #
-# SWARMARCHY_PACKAGE_SET=YYYY.MM builds from a dated package set (see build-iso.sh) and, with
-# SWARMARCHY_PRIVATE_REPO, downloads that set's private packages (private-packages-YYYY.MM).
+# The [swarmarchy] packages are the newest swarmarchy-packages-* release. To rebuild a saved ISO,
+# use the private repository's "Build private ISO (aarch64)" workflow with "from".
 #
 # Options:
 #   --no-cache      do not reuse today's downloaded offline repo
@@ -45,7 +45,7 @@ done
 if [[ -z ${SWARMARCHY_FIRMWARE_DIR-} || ! -d ${SWARMARCHY_FIRMWARE_DIR-} ]] ||
   [[ -z ${SWARMARCHY_PRIVATE_REPO-} && ! -d ${SWARMARCHY_PRIVATE_PKGS_DIR-} ]]; then
   echo "Set SWARMARCHY_FIRMWARE_DIR (the board firmware folder) and either SWARMARCHY_PRIVATE_REPO" >&2
-  echo "(owner/name of the private repository with the private-packages release) or" >&2
+  echo "(owner/name of the private repository with the brave-obsidian-* releases) or" >&2
   echo "SWARMARCHY_PRIVATE_PKGS_DIR (a folder holding brave-bin and obsidian-appimage)." >&2
   exit 1
 fi
@@ -76,9 +76,9 @@ cp -a "$SWARMARCHY_FIRMWARE_DIR" "$LOCAL_PKGS/firmware"
 if [[ -d ${SWARMARCHY_PRIVATE_PKGS_DIR-} ]]; then
   cp "$SWARMARCHY_PRIVATE_PKGS_DIR"/*.pkg.tar.* "$LOCAL_PKGS/"
 else
-  private_release=private-packages
-  [[ -n ${SWARMARCHY_PACKAGE_SET:-} && $SWARMARCHY_PACKAGE_SET != "current" ]] &&
-    private_release="private-packages-${SWARMARCHY_PACKAGE_SET}"
+  private_release=$(gh release list -R "$SWARMARCHY_PRIVATE_REPO" --limit 200 --json tagName,createdAt \
+    -q '[.[] | select(.tagName | startswith("brave-obsidian-"))] | sort_by(.createdAt) | last | .tagName // empty')
+  [[ -n $private_release ]] || { echo "No brave-obsidian-* release in $SWARMARCHY_PRIVATE_REPO." >&2; exit 1; }
   gh release download "$private_release" -R "$SWARMARCHY_PRIVATE_REPO" -D "$LOCAL_PKGS"
 fi
 
@@ -92,7 +92,6 @@ DOCKER_ARGS=(
   -e "ARCH=aarch64"
   -e "SWARMARCHY_INSTALLER_REPO=$SWARMARCHY_INSTALLER_REPO"
   -e "SWARMARCHY_INSTALLER_REF=$SWARMARCHY_INSTALLER_REF"
-  -e "SWARMARCHY_PACKAGE_SET=${SWARMARCHY_PACKAGE_SET:-current}"
   -e "HOST_UID=$(id -u)"
   -e "HOST_GID=$(id -g)"
   -v "$BUILD_RELEASE_PATH/:/out/"

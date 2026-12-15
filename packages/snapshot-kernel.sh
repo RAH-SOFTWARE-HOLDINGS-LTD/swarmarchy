@@ -3,11 +3,11 @@
 # Save Arch Linux ARM's kernel and the firmware the installer uses, as they are today, as a small
 # pacman repo [swarmarchy-kernel]. Arch Linux ARM keeps no old package versions, so this is what
 # lets an ISO be rebuilt later from an older package set with that set's kernel
-# (SWARMARCHY_PACKAGE_SET in iso/builder/build-iso.sh). Installed machines never use it; they
+# (the "from" input of the private ISO workflow). Installed machines never use it; they
 # keep updating their kernel from Arch Linux ARM.
 #
 # Runs as root inside an Arch Linux ARM container (menci/archlinuxarm), as
-# .github/workflows/packages.yml does:
+# the private ISO workflow (iso/github-workflows/build-iso.yml) does:
 #   packages/snapshot-kernel.sh <output dir>
 
 set -euo pipefail

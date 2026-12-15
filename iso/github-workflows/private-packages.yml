@@ -1,23 +1,18 @@
-# Build the AUR packages the Swarmarchy ISO bundles but may not publish (brave-bin,
-# obsidian-appimage: personal-use licences) and keep them in this PRIVATE repository's releases.
-# build-iso.yml downloads them from there. TEMPLATE: copy it to a private repository's
-# .github/workflows/, with .github/private-packages.txt (the pins) next to it.
+# Workflow 1 of 3: build the AUR packages the Swarmarchy ISO bundles but may not publish
+# (brave-bin, obsidian-appimage: personal-use licences), at their newest versions, and keep them in
+# this PRIVATE repository's releases. TEMPLATE: copy it to a private repository's
+# .github/workflows/, next to build-iso.yml (workflow 3), which builds the ISO from them.
 #
-# .github/private-packages.txt pins each package to an AUR commit, in the format of the swarmarchy
-# repo's packages/aur.txt; packages/build.sh from that repo builds them. Runs when the pins change
-# on master (the 4-monthly update pull request, private-packages-update.yml), or on demand.
-#
-#   private-packages            the current set; build-iso.yml uses it by default.
-#   private-packages-YYYY.MM    made only by a merged scheduled update; the last 3 are kept, so an
-#                               ISO can be rebuilt from an older set (package_set in build-iso.yml).
-#                               A run by hand or an on-demand update only refreshes the current set.
+# Release brave-obsidian-YYYY.MM:
+#   Scheduled  1 March, July and November. Retried on the 8th, 15th, 22nd and 29th only if that
+#              month's release is missing (the build failed). The last 3 are kept.
+#   By hand    brave-obsidian-YYYY.MM-manual. Only 1 is kept: a new one replaces it.
 
-name: Build private packages (aarch64)
+name: Build brave + obsidian (aarch64)
 
 on:
-  push:
-    branches: [master]
-    paths: [".github/private-packages.txt"]
+  schedule:
+    - cron: "0 6 1,8,15,22,29 3,7,11 *"
   workflow_dispatch:
 
 permissions:
@@ -26,9 +21,9 @@ permissions:
 env:
   BUILD_IMAGE: "menci/archlinuxarm:latest"
   SWARMARCHY_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
-  CURRENT_TAG: "private-packages"
-  SET_PREFIX: "private-packages-"
-  KEEP_SETS: "3"
+  PACKAGES: "brave-bin obsidian-appimage"
+  PREFIX: "brave-obsidian-"
+  KEEP: "3"
 
 jobs:
   packages:
@@ -36,88 +31,85 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Checkout the pins
-        uses: actions/checkout@v7
-        with:
-          path: private
-          sparse-checkout: |
-            /.github/
-          sparse-checkout-cone-mode: false
+      - name: Name the release
+        id: name
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          month=$(date -u +%Y.%m)
+          if [[ $GITHUB_EVENT_NAME == "schedule" ]]; then
+            tag="${PREFIX}${month}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag already exists: nothing to do."
+              echo "skip=true" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            tag="${PREFIX}${month}-manual"
+          fi
+          echo "TAG=$tag" >>"$GITHUB_ENV"
+          echo "skip=false" >>"$GITHUB_OUTPUT"
 
       - name: Checkout swarmarchy (packages/build.sh)
+        if: steps.name.outputs.skip == 'false'
         uses: actions/checkout@v7
         with:
           repository: ${{ env.SWARMARCHY_REPO }}
           path: swarmarchy
 
-      - name: Is this a scheduled update?
-        id: kind
-        env:
-          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
-        run: |
-          echo "SET=$(date -u +%Y.%m)" >>"$GITHUB_ENV"
-          if [[ $GITHUB_EVENT_NAME == "push" && $HEAD_MESSAGE == *scheduled* ]]; then
-            echo "dated=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "dated=false" >>"$GITHUB_OUTPUT"
-            echo "Not a scheduled update: only the current set is refreshed; the dated sets are left alone."
-          fi
-
-      - name: Build the pinned packages
+      - name: Build the newest versions
+        if: steps.name.outputs.skip == 'false'
         run: |
           set -euxo pipefail
           mkdir -p out no-recipes
+          tr ' ' '\n' <<<"$PACKAGES" >names.txt
           docker run --rm --platform linux/arm64 \
             -v "${PWD}/swarmarchy/packages:/packages:ro" \
-            -v "${PWD}/private/.github/private-packages.txt:/pins.txt:ro" \
+            -v "${PWD}/names.txt:/names.txt:ro" \
             -v "${PWD}/no-recipes:/no-recipes:ro" \
             -v "${PWD}/out:/out" \
             "${BUILD_IMAGE}" \
-            /packages/build.sh /no-recipes /out /pins.txt
+            /packages/build.sh /no-recipes /out /names.txt
           # Only the packages: build-iso.sh takes them by name from /localpkgs.
           find out -maxdepth 1 -type f ! -name '*.pkg.tar.*' -delete
           ls -l out
 
       # GitHub stores brave-bin's epoch colon (1:1.x) as a dot; build-iso.sh matches the file by
       # name prefix and reads the version from inside the package, so that is harmless.
-      - name: Publish the current set
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          cd out
-          gh release view "$CURRENT_TAG" >/dev/null 2>&1 ||
-            gh release create "$CURRENT_TAG" --title "Private packages (aarch64)" \
-              --notes "brave-bin and obsidian-appimage for the Swarmarchy ISO, current set. Private: do not publish."
-          gh release upload "$CURRENT_TAG" ./* --clobber
-          keep=$(ls | sed 's/:/./g')
-          for asset in $(gh release view "$CURRENT_TAG" --json assets -q '.assets[].name'); do
-            grep -qx "$asset" <<<"$keep" || gh release delete-asset "$CURRENT_TAG" "$asset" --yes
-          done
-
-      - name: Publish the dated set
-        if: steps.kind.outputs.dated == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          tag="${SET_PREFIX}${SET}"
-          gh release view "$tag" >/dev/null 2>&1 && gh release delete "$tag" --cleanup-tag --yes
-          gh release create "$tag" --target "$GITHUB_SHA" --title "Private packages ${SET} (aarch64)" \
-            --notes "Private package set ${SET}. Private: do not publish."
-          gh release upload "$tag" out/* --clobber
-
-      - name: Keep the last ${{ env.KEEP_SETS }} dated sets
-        if: steps.kind.outputs.dated == 'true'
+      - name: Publish
+        if: steps.name.outputs.skip == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           gh release list --limit 200 --json tagName -q '.[].tagName' |
-            grep -E "^${SET_PREFIX}[0-9]{4}\.[0-9]{2}$" | sort -r | tail -n +$((KEEP_SETS + 1)) |
+            grep -E "^${PREFIX}[0-9]{4}\.[0-9]{2}-manual$" |
+            while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+          gh release create "$TAG" --title "brave + obsidian ${TAG#"$PREFIX"} (aarch64)" \
+            --notes "Built in run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Private: do not publish."
+          gh release upload "$TAG" out/*
+
+      # A failed run must not leave a half-uploaded release: the retries skip a month whose
+      # release exists.
+      - name: Remove a half-made release
+        if: failure() && env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release delete "$TAG" --cleanup-tag --yes || true
+
+      - name: Keep the last ${{ env.KEEP }} scheduled releases
+        if: steps.name.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName -q '.[].tagName' |
+            grep -E "^${PREFIX}[0-9]{4}\.[0-9]{2}$" | sort -r | tail -n +$((KEEP + 1)) |
             while read -r old; do
               echo "Deleting $old"
               gh release delete "$old" --cleanup-tag --yes

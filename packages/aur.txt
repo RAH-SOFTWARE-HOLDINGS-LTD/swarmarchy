@@ -1,31 +1,22 @@
-# AUR packages published in the [swarmarchy] package repo (GitHub Release "packages-aarch64"),
-# by .github/workflows/packages.yml. Packages of our own live in packages/<name>/PKGBUILD next to
-# this file.
-#
-# Each line pins an AUR git commit: <name> <commit>  # <version it builds>
-# Only these versions are built, so an upstream release reaches the ISO and installed machines only
-# when its commit changes here. Unpinned, the build took whatever the AUR had that day, and
-# limine-mkinitcpio-hook 1.41.0 left Snapdragon installs unbootable (2026-12-12).
-# .github/workflows/packages-update.yml tries the newest versions every 4 months (1 January, May
-# and September), tests them, and opens a pull request moving these pins; merge it after an
-# install test. To move a pin by hand, take the commit from
-# https://aur.archlinux.org/cgit/aur.git/log/?h=<name> and test an install before merging.
-elephant                       fa4ae49703d0f1a2b47d3a93f0a373fb404aff39  # 2.22.1-1
-elephant-calc                  5c2979c6790aeb19c686f19147e63e37b67c73ed  # 2.22.1-1
-elephant-clipboard             444618d0fab192e4266c39512122a4412f7a053d  # 2.22.1-1
-elephant-desktopapplications   fec5937952dc3f320cef9741b401478aa26e5a57  # 2.22.1-1
-elephant-files                 2088f75f6ff637c339c55ec01a1bbd36ae6b8ffa  # 2.22.1-1
-elephant-menus                 b5987475e3477e4557170f94f2f487ae0bd7f99d  # 2.22.1-1
-elephant-providerlist          96ce4305a7b8a217f348890fc66410af7cedec02  # 2.22.1-1
-elephant-symbols               bd6d25f3cb1e97cf4db588e10cdaf4e3f4fc9cb1  # 2.22.1-1
-elephant-websearch             8c76e2deaf63cd7800702a160bdffae5972a1842  # 2.22.1-1
-limine-mkinitcpio-hook         6b3bca12270e19262ea509f0cde4cede6cf2e255  # 1.41.0-1
-limine-snapper-sync            9bb3e76aef7315cf45d20176b74a6c43d2afd567  # 1.33.1-1
-localsend-bin                  f43fffaa683a92982173ef4498739e3cdd1d2b49  # 1.19.0-3
-mise-bin                       d69a137a7cade94112b6296abd50de32e71c441e  # 2026.12.3-1
-ttf-ia-writer                  a460e0c333cd815bbe54fa8ea3310c8f9542da7d  # 20181225-1
-tzupdate                       1b3c3bdf6289a348da09eed57d653d3f6dce1956  # 3.1.0-1
-ufw-docker                     76e18ac8c40a4e8f018f4b35289718a29eca3d6d  # 251123-1
-walker                         a801f3cc3be208a8cd188b2072087af1a413aecf  # 2.17.2-1
-xdg-terminal-exec              a52e8f23c0be7d482b944c6cf5ddee172da171e4  # 0.14.3-1
-yay                            a856562dc26bb1ea060e167983cd22ca6bcac9ec  # 13.1.0-1
+# AUR packages in the [swarmarchy] package repo, built at the AUR's newest version by
+# .github/workflows/packages.yml and published as the GitHub Release swarmarchy-packages-YYYY.MM.
+# Packages of our own live in packages/<name>/PKGBUILD next to this file. One name per line.
+elephant
+elephant-calc
+elephant-clipboard
+elephant-desktopapplications
+elephant-files
+elephant-menus
+elephant-providerlist
+elephant-symbols
+elephant-websearch
+limine-mkinitcpio-hook
+limine-snapper-sync
+localsend-bin
+mise-bin
+ttf-ia-writer
+tzupdate
+ufw-docker
+walker
+xdg-terminal-exec
+yay

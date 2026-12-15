@@ -7,36 +7,52 @@ repository root) once base Arch is set up. Flashing and running it:
 
 ## Building the ISO in GitHub Actions
 
-The workflows are templates in `github-workflows/`, not in `.github/workflows`, so they never
-run in this public repository: the ISO bundles the Qualcomm board firmware and AUR packages
-(`brave-bin`, `obsidian-appimage`) that must not be published.
+Three workflows. The ISO bundles the Qualcomm board firmware and AUR packages (`brave-bin`,
+`obsidian-appimage`) that must not be published, so 1 and 3 are templates in `github-workflows/`
+for a **private** repository; they never run in this public one.
 
-1. In a **private** repository, copy the three templates (`build-iso.yml`, `private-packages.yml`,
-   `private-packages-update.yml`) to `.github/workflows/`.
-2. Put the board firmware in that repository's `firmware/` folder, e.g.
-   `firmware/x1e80100/LENOVO/83ED/*.mbn`.
-3. Add `.github/private-packages.txt`, pinning `brave-bin` and `obsidian-appimage` to AUR commits in
-   the format of `packages/aur.txt`.
-4. In the repository's Settings > Actions > General, allow GitHub Actions to create pull requests
-   (the 4-monthly update opens one).
-5. Run **Build private packages (aarch64)** once.
-6. Every 1 January, May and September: the swarmarchy repo's **Try package updates** tests its
-   packages and publishes them as `packages-aarch64-candidate` (pull request 1). Six hours later
-   the private repository's **Try private package updates and test the complete ISO** builds the
-   complete ISO from that candidate, the newest brave/obsidian and the firmware, install-tests it,
-   and opens pull request 2 (or an issue if it failed).
-7. Run **Build private ISO (aarch64)** with `package_set = candidate`, install it on the laptop,
-   and if it works merge both pull requests. Merging a scheduled update publishes the dated sets
-   (`packages-aarch64-YYYY.MM`, `private-packages-YYYY.MM`, the last 3 kept).
-8. **Build private ISO** with `package_set` = `current` (default) builds today's ISO; a dated
-   `YYYY.MM` rebuilds an older one with that set's packages, kernel and swarmarchy commit. The
-   `.iso` and its `.sha256` download from the run page for 1 day.
+| # | Workflow | Repository | Release |
+|---|---|---|---|
+| 1 | Build brave + obsidian (`private-packages.yml`) | private | `brave-obsidian-YYYY.MM` |
+| 2 | Publish packages (`.github/workflows/packages.yml`) | this one | `swarmarchy-packages-YYYY.MM` |
+| 3 | Build private ISO (`build-iso.yml`) | private | `iso-YYYY.MM` |
+
+- **When:** 1 March, July and November. 1 and 2 build the newest versions; 3 builds the ISO from
+  that month's 1 and 2 plus today's Arch Linux ARM kernel and firmware, and tests that it installs.
+  Passed: 3 saves everything it was built from as `iso-YYYY.MM`, and the ISO is downloadable from
+  the run page for 1 day.
+- **Failed:** each retries on the 8th, 15th, 22nd and 29th until that month's release exists.
+  If the whole month fails, nothing more happens until the next cycle.
+- **By hand:** any of them, as often as needed. Releases are named `…-YYYY.MM-manual`; only 1
+  manual of each is kept.
+- **Kept:** the last 3 scheduled releases of each, plus 1 manual.
+
+Setup: copy `private-packages.yml` and `build-iso.yml` to the private repository's
+`.github/workflows/`, and put the board firmware in its `firmware/` folder, e.g.
+`firmware/x1e80100/LENOVO/83ED/*.mbn`.
+
+### When the ISO build fails
+
+1. Open the failed run of **Build private ISO (aarch64)** and see which step failed.
+2. If a package is the cause (e.g. walker): wait for a fixed version in the AUR, then run
+   **Publish packages (aarch64)** in this repository by hand (or **Build brave + obsidian** in
+   the private one for brave/obsidian). That makes `…-YYYY.MM-manual`.
+3. Run **Build private ISO (aarch64)** by hand with `from` empty. It uses the newest releases
+   (the manual one you just made). Repeat 2-3 until it passes; it saves `iso-YYYY.MM-manual`.
+
+### Getting an ISO
+
+- **Newest:** run **Build private ISO (aarch64)** with `from` empty. Download the `.iso` from the
+  run page (Artifacts) within 1 day.
+- **A saved one, e.g. March 2027:** run it with `from` = `2027.03` (or `2027.06-manual`). It
+  rebuilds that ISO from `iso-2027.03`: the same packages, kernel, firmware and swarmarchy
+  commit; Arch Linux ARM's other packages are today's. Download it from the run page.
 
 ## Building the ISO locally (backup)
 
 `bin/swarmarchy-iso-make` builds the same private ISO into `release/` when Actions is not
 available. It needs `SWARMARCHY_FIRMWARE_DIR` (the board firmware folder) and
-`SWARMARCHY_PRIVATE_REPO` (the private repository with the `private-packages` release, read with
+`SWARMARCHY_PRIVATE_REPO` (the private repository with the `brave-obsidian-*` releases, read with
 `gh`); `--local-source` installs the layer from this checkout instead of cloning it. The result
 must stay private.
 

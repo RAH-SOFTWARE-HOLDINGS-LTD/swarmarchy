@@ -8,9 +8,7 @@
 #   packages/build.sh <packages dir> <output dir> [aur list file]
 # makepkg refuses to run as root, so the builds run as a throwaway user.
 #
-# AUR_LATEST=1 ignores the pinned commits and builds each package at the AUR's newest commit
-# (the 4-monthly update candidate, .github/workflows/packages-update.yml). VERSIONS_FILE, when
-# set, receives one line per AUR package: "<name> <commit>  # <version>", the format of aur.txt.
+# Every AUR package is built at the AUR's newest version.
 
 set -euo pipefail
 
@@ -39,25 +37,10 @@ build() { # <source dir>
   (cd "$dir" && sudo -u builder env PKGDEST="$out" makepkg -s --noconfirm "${arch_flag[@]}")
 }
 
-# Each line is "<name> <AUR commit>" (see aur.txt): build that exact commit, so the published
-# versions only change when aur.txt does. A line without a commit builds the AUR's latest.
-[[ -n ${VERSIONS_FILE:-} ]] && : >"$VERSIONS_FILE"
-while read -r pkg commit _; do
+while read -r pkg _; do
   [[ -z $pkg || $pkg == \#* ]] && continue
   dir="/home/builder/$pkg"
-  if [[ ${AUR_LATEST:-0} != "1" && -n $commit && $commit != \#* ]]; then
-    sudo -u builder git clone -q "https://aur.archlinux.org/$pkg.git" "$dir"
-    sudo -u builder git -C "$dir" checkout -q "$commit"
-  else
-    [[ ${AUR_LATEST:-0} == "1" ]] ||
-      echo "warning: $pkg is not pinned in $(basename "$aur_list"); building the AUR's latest" >&2
-    sudo -u builder git clone -q --depth 1 "https://aur.archlinux.org/$pkg.git" "$dir"
-  fi
-  if [[ -n ${VERSIONS_FILE:-} ]]; then
-    printf '%-30s %s  # %s\n' "$pkg" "$(git -C "$dir" rev-parse HEAD)" \
-      "$(awk -F' = ' '/^\tepoch/ {e = $2 ":"} /^\tpkgver/ {v = $2} /^\tpkgrel/ {r = $2} END {print e v "-" r}' "$dir/.SRCINFO")" \
-      >>"$VERSIONS_FILE"
-  fi
+  sudo -u builder git clone -q --depth 1 "https://aur.archlinux.org/$pkg.git" "$dir"
   build "$dir"
 done <"$aur_list"
 
