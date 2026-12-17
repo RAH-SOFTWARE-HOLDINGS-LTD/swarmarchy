@@ -23,9 +23,15 @@ for a **private** repository; they never run in this public one.
   the run page for 1 day.
 - **Failed:** each retries on the 8th, 15th, 22nd and 29th until that month's release exists.
   If the whole month fails, nothing more happens until the next cycle.
-- **By hand:** any of them, as often as needed. Releases are named `…-YYYY.MM-manual`; only 1
-  manual of each is kept.
-- **Kept:** the last 3 scheduled releases of each, plus 1 manual.
+- **By hand:** any of them, as often as needed. Releases are named `…-YYYY.MM-manual`; a second
+  one in the same month replaces it. Runs with `from` set create no release.
+- **Kept:** every release is deleted once older than `MAX_AGE_DAYS` (364, i.e. 1 year: the last 3
+  scheduled ones), judged by the month in its name, so a month's releases expire together.
+  How to set it is explained next to `MAX_AGE_DAYS` in each workflow; change it in all three when
+  the schedule changes.
+- **`iso-YYYY.MM` holds:** `kernel.tar`, `firmware.tar.gz` and `SOURCE.txt` (the swarmarchy
+  commit and the two package releases used). Not the ISO (over GitHub's 2 GiB file limit) and
+  not copies of the packages: a rebuild downloads those from releases 1 and 2.
 
 Setup: copy `private-packages.yml` and `build-iso.yml` to the private repository's
 `.github/workflows/`, and put the board firmware in its `firmware/` folder, e.g.
@@ -45,8 +51,9 @@ Setup: copy `private-packages.yml` and `build-iso.yml` to the private repository
 - **Newest:** run **Build private ISO (aarch64)** with `from` empty. Download the `.iso` from the
   run page (Artifacts) within 1 day.
 - **A saved one, e.g. March 2027:** run it with `from` = `2027.03` (or `2027.06-manual`). It
-  rebuilds that ISO from `iso-2027.03`: the same packages, kernel, firmware and swarmarchy
-  commit; Arch Linux ARM's other packages are today's. Download it from the run page.
+  rebuilds that ISO from `iso-2027.03` and the package releases it names: the same packages,
+  kernel, firmware and swarmarchy commit; Arch Linux ARM's other packages are today's. Download
+  it from the run page. The `iso-*` entries under Releases are the months you can rebuild.
 
 ## Building the ISO locally (backup)
 

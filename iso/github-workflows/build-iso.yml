@@ -11,17 +11,23 @@
 #   Build + test (scheduled, or by hand with "from" empty)
 #     Builds the ISO from the brave-obsidian release (workflow 1), the swarmarchy-packages
 #     release (workflow 2, swarmarchy repo), today's Arch Linux ARM kernel and firmware, and the
-#     board firmware, then tests that it installs. Passed: saves all of that as the release
-#     iso-YYYY.MM (by hand: iso-YYYY.MM-manual, only 1 kept), and the ISO is downloadable from
-#     the run page for 1 day.
+#     board firmware, then tests that it installs. Passed: saves the release iso-YYYY.MM (by
+#     hand: iso-YYYY.MM-manual) and the ISO is downloadable from the run page for 1 day.
 #     Scheduled: 1 March, July and November, retried on the 8th, 15th, 22nd and 29th until that
-#     month's iso-YYYY.MM exists; it uses that month's releases 1 and 2. The last 3 are kept.
+#     month's iso-YYYY.MM exists; it uses that month's releases 1 and 2.
 #     By hand: uses the newest releases 1 and 2 (a -manual one if you just made it).
 #
 #   Rebuild a saved ISO (by hand, "from" = YYYY.MM or YYYY.MM-manual)
-#     Rebuilds the ISO from the release iso-<from>: the same packages, kernel, firmware and
-#     swarmarchy commit. Packages from Arch Linux ARM are today's. Nothing is saved; the ISO is
-#     downloadable from the run page for 1 day.
+#     Rebuilds the ISO the release iso-<from> describes. Packages from Arch Linux ARM are today's.
+#     Nothing is saved; the ISO is downloadable from the run page for 1 day.
+#
+# The ISO itself (over GitHub's 2 GiB limit per release file) is never saved. An iso-* release
+# holds what is needed to rebuild it and exists nowhere else: the kernel and firmware packages
+# (kernel.tar), the board firmware (firmware.tar.gz), and SOURCE.txt, which names the swarmarchy
+# commit and the swarmarchy-packages and brave-obsidian releases it used. Those two releases are
+# downloaded again on a rebuild, not copied. All releases expire by the month in their name
+# (MAX_AGE_DAYS), so an iso-* release never outlives them; one whose releases were deleted
+# anyway (e.g. a same-month manual rerun replaced them) is deleted too.
 
 name: Build private ISO (aarch64)
 
@@ -46,7 +52,15 @@ env:
   # Same image as swarmarchy-iso-make: the maintained aarch64 Arch Linux ARM image.
   BUILD_IMAGE: "menci/archlinuxarm:latest"
   SWARMARCHY_REPO: "RAH-SOFTWARE-HOLDINGS-LTD/swarmarchy"
-  KEEP: "3"
+  # Releases older than MAX_AGE_DAYS are deleted, judged by the month in their name (YYYY.MM is
+  # read as the 1st of that month), so a month's releases in all three workflows expire together
+  # and a saved ISO never outlives the packages it was built from.
+  # How to set it: (months between scheduled runs x scheduled releases to keep) in days, minus 1.
+  #   every 4 months, keep 3: 12 months = 365 days - 1 = 364
+  #   every 2 months, keep 3:  6 months = 182 days - 1 = 181
+  # Use the same value in all three workflows (this one, private-packages.yml, and the swarmarchy
+  # repo's .github/workflows/packages.yml) and change it whenever their schedule (cron) changes.
+  MAX_AGE_DAYS: "364"
 
 jobs:
   build-iso:
@@ -124,8 +138,8 @@ jobs:
           echo "SCRATCH=$scratch" >>"$GITHUB_ENV"
           df -h / /mnt 2>/dev/null || true
 
-      # Rebuild: everything comes from the saved release.
-      - name: "Rebuild: unpack iso-${{ env.NAME }}"
+      # Rebuild: the saved release, plus the two package releases its SOURCE.txt names.
+      - name: "Rebuild: download iso-${{ env.NAME }} and its packages"
         if: steps.plan.outputs.run == 'true' && env.MODE == 'rebuild'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,9 +149,13 @@ jobs:
           cd "${SCRATCH}/saved"
           gh release download "iso-${NAME}"
           cat SOURCE.txt
-          tar -xf swarmarchy-packages.tar -C "${SCRATCH}/repos/swarmarchy"
+          public=$(awk -F': ' '/^swarmarchy packages:/ {print $2}' SOURCE.txt)
+          brave=$(awk -F': ' '/^brave \+ obsidian:/ {print $2}' SOURCE.txt)
+          gh release download "$public" -R "$SWARMARCHY_REPO" -D "${SCRATCH}/repos/swarmarchy" ||
+            { echo "Release $public is gone from ${SWARMARCHY_REPO}: iso-${NAME} can no longer be rebuilt." >&2; exit 1; }
+          gh release download "$brave" -D "${SCRATCH}/localpkgs" ||
+            { echo "Release $brave is gone: iso-${NAME} can no longer be rebuilt." >&2; exit 1; }
           tar -xf kernel.tar -C "${SCRATCH}/repos/kernel"
-          tar -xf brave-obsidian.tar -C "${SCRATCH}/localpkgs"
           tar -xzf firmware.tar.gz -C "${SCRATCH}/localpkgs"
           echo "SWARMARCHY_REF=$(awk '/^swarmarchy commit:/ {print $3}' SOURCE.txt)" >>"$GITHUB_ENV"
 
@@ -255,8 +273,9 @@ jobs:
           echo "ISO_FILE=${SCRATCH}/out/$named" >>"$GITHUB_ENV"
           ls -lh
 
-      # Passed: save everything the ISO was built from, so it can be rebuilt later ("from").
+      # Passed: save what is needed to rebuild it later ("from") and exists nowhere else.
       - name: "Build + test passed: save iso-${{ env.NAME }}"
+        id: save
         if: steps.plan.outputs.run == 'true' && env.MODE == 'test'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -264,9 +283,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${SCRATCH}/saved"
-          tar -cf swarmarchy-packages.tar -C "${SCRATCH}/repos/swarmarchy" .
           tar -cf kernel.tar -C "${SCRATCH}/repos/kernel" .
-          tar -cf brave-obsidian.tar -C "${SCRATCH}/localpkgs" --exclude=./firmware .
           tar -czf firmware.tar.gz -C "${SCRATCH}/localpkgs" firmware
           {
             echo "swarmarchy commit: ${SWARMARCHY_COMMIT} (${SWARMARCHY_REF})"
@@ -276,27 +293,48 @@ jobs:
             echo "tested in: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           } >SOURCE.txt
           cat SOURCE.txt
-          if [[ $NAME == *-manual ]]; then
-            gh release list --limit 200 --json tagName -q '.[].tagName' |
-              grep -E '^iso-[0-9]{4}\.[0-9]{2}-manual$' |
-              while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
-          fi
+          # A second pass by hand in the same month replaces that month's manual release.
+          gh release delete "iso-${NAME}" --cleanup-tag --yes 2>/dev/null || true
           gh release create "iso-${NAME}" --latest --title "Swarmarchy ISO ${NAME} (tested)" \
             --notes "$(cat SOURCE.txt)
 
           Rebuild this ISO: run 'Build private ISO (aarch64)' with from = ${NAME}. Private: do not publish."
           gh release upload "iso-${NAME}" ./*
+
+      # Delete iso-* releases older than MAX_AGE_DAYS, and any whose package releases are gone
+      # (they could no longer be rebuilt).
+      - name: Delete releases older than ${{ env.MAX_AGE_DAYS }} days
+        if: steps.plan.outputs.run == 'true' && env.MODE == 'test'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d "-${MAX_AGE_DAYS} days" +%s)
           gh release list --limit 200 --json tagName -q '.[].tagName' |
-            grep -E '^iso-[0-9]{4}\.[0-9]{2}$' | sort -r | tail -n +$((KEEP + 1)) |
-            while read -r old; do
-              echo "Deleting $old"
-              gh release delete "$old" --cleanup-tag --yes
+            grep -E '^iso-[0-9]{4}\.[0-9]{2}(-manual)?$' |
+            while read -r tag; do
+              month=${tag#iso-}
+              month=${month%-manual}
+              if (( $(date -u -d "${month/./-}-01" +%s) < cutoff )); then
+                echo "Deleting $tag (older than ${MAX_AGE_DAYS} days)"
+                gh release delete "$tag" --cleanup-tag --yes
+                continue
+              fi
+              body=$(gh release view "$tag" --json body -q .body)
+              public=$(awk -F': ' '/^swarmarchy packages:/ {print $2}' <<<"$body")
+              brave=$(awk -F': ' '/^brave \+ obsidian:/ {print $2}' <<<"$body")
+              if ! gh release view "$public" -R "$SWARMARCHY_REPO" >/dev/null 2>&1 ||
+                ! gh release view "$brave" >/dev/null 2>&1; then
+                echo "Deleting $tag ($public or $brave is gone)"
+                gh release delete "$tag" --cleanup-tag --yes
+              fi
             done
 
       # A failed run must not leave a half-uploaded release: the retries skip a month whose
       # iso release exists.
       - name: Remove a half-made release
-        if: failure() && env.MODE == 'test'
+        if: failure() && steps.save.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
