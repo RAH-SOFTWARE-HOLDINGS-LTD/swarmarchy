@@ -89,10 +89,25 @@ install_swarmarchy() {
   # limit_target_firmware/limit_target_dtbs earlier.
   restore_target_repos
 
+  # The Wi-Fi joined in the live installer (swarmarchy-live-wifi), so it is not asked again
+  # after the first boot.
+  copy_wifi_networks
+
   # Reboot if requested by installer
   if [[ -f /mnt/var/tmp/swarmarchy-install-completed ]]; then
     reboot
   fi
+}
+
+# Copy the live system's saved iwd networks (/var/lib/iwd/<name>.psk, .open, .8021x) to the new
+# system, which also uses iwd (network_config "iwd" in the configurator), readable by root only.
+copy_wifi_networks() {
+  local file copied=0
+  for file in /var/lib/iwd/*.psk /var/lib/iwd/*.open /var/lib/iwd/*.8021x; do
+    [[ -f $file ]] || continue
+    install -D -m 600 "$file" "/mnt/var/lib/iwd/$(basename "$file")" && copied=$((copied + 1))
+  done
+  echo "Wi-Fi networks copied to the new system: $copied" >>/var/log/swarmarchy-install.log
 }
 
 restore_target_repos() {
