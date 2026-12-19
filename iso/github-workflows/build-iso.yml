@@ -21,6 +21,16 @@
 #     Rebuilds the ISO the release iso-<from> describes. Packages from Arch Linux ARM are today's.
 #     Nothing is saved; the ISO is downloadable from the run page for 1 day.
 #
+# Flashing the downloaded ISO to a USB stick (4 GB or larger; full guide: docs/06-custom-iso.md):
+#   lsblk -o NAME,SIZE,TRAN,RM,MODEL,MOUNTPOINT      # the USB is the row with TRAN=usb, RM=1
+#   USB=/dev/sda                                     # edit to match; nvme0n1 is the internal disk
+#   ISO=$(ls -t ~/Downloads/swarmarchy-iso-*.iso | head -1); echo "$ISO"   # check it is the one
+#   (cd "$(dirname "$ISO")" && sha256sum -c "$(basename "$ISO").sha256")   # download intact?
+#   sudo umount ${USB}?* 2>/dev/null || true
+#   sudo dd if="$ISO" of="$USB" bs=4M conv=fsync oflag=direct status=progress
+#   sync && sudo cmp -n $(stat -c%s "$ISO") "$ISO" "$USB"   # silence = identical; output = re-flash
+# The whole device (/dev/sda), never a partition (/dev/sda1). dd does not ask before writing.
+#
 # The ISO itself (over GitHub's 2 GiB limit per release file) is never saved. An iso-* release
 # holds what is needed to rebuild it and exists nowhere else: the kernel and firmware packages
 # (kernel.tar), the board firmware (firmware.tar.gz), and SOURCE.txt, which names the swarmarchy
