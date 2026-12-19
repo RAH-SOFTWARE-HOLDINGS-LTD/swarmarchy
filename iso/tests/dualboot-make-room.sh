@@ -35,7 +35,7 @@ extract() {
   sed -n -e '/^SWARM_ESP_LABEL=/p' -e '/^SWARM_ROOT_LABEL=/p' -e '/^SWARM_LUKS_NAME=/p' \
     -e '/^DUALBOOT_MIN_MIB=/p' "$ROOT/.automated_script.sh"
   local fn
-  for fn in largest_free_region luks_prepare_root mount_dualboot_tree prepare_dualboot_target; do
+  for fn in largest_free_region free_region_at luks_prepare_root mount_dualboot_tree prepare_dualboot_target; do
     sed -n "/^${fn}() {/,/^}/p" "$ROOT/.automated_script.sh"
   done
 }
@@ -91,6 +91,35 @@ EOF
   check "windows: new swarmarchy root" bash -c "blkid -p -o value -s LABEL ${d}p6 | grep -qx swarmarchy"
   check "windows: root gets the freed space (~21.5 GiB)" [ "$(size_mib "${d}p6")" -ge 21400 ]
   check "windows: target mounted at /mnt and /mnt/boot" bash -c "findmnt -n /mnt >/dev/null && findmnt -n /mnt/boot >/dev/null"
+  umount -R /mnt
+}
+
+# Shrink a partition that has free space after it, on a disk with a bigger free region elsewhere:
+# Swarmarchy must go in the freed space plus the free space next to it, not the bigger region.
+test_shrink_with_free_after() {
+  local d esp esp_start
+  d=$(new_disk adj 61440 "size=100MiB, type=$ESP" "size=20480MiB, type=$LINUX" \
+    "start=30821MiB, size=5120MiB, type=$LINUX") || { fail "adjacent: disk image"; return; }
+  mkfs.ext4 -q "${d}p2"
+  mkfs.ext4 -q "${d}p3"
+  cat >"$WORK/user_dualboot.env" <<EOF
+DUALBOOT_DISK=$d
+DUALBOOT_ESP_MIB=1024
+DUALBOOT_FREE_START_MIB=
+DUALBOOT_FREE_SIZE_MIB=22528
+DUALBOOT_OTHER_ESP=${d}p1
+DUALBOOT_SHRINK_PART=${d}p2
+DUALBOOT_SHRINK_NEW_MIB=8192
+DUALBOOT_DELETE_PART=
+DUALBOOT_USE_MIB=22528
+EOF
+  check "adjacent: prepare_dualboot_target succeeds" run_prepare
+  esp=$(lsblk -rnpo PATH "$d" | while read -r p; do [[ $(blkid -p -o value -s LABEL "$p") == SWARMBOOT ]] && echo "$p"; done)
+  esp_start=$(( $(cat "/sys/class/block/$(basename "$esp")/start") / 2048 ))
+  check "adjacent: #2 shrunk to 8192 MiB" [ "$(size_mib "${d}p2")" == "8192" ]
+  check "adjacent: Swarmarchy starts right after the shrunk #2 (at ${esp_start} MiB, #2 ends at $((101 + 8192)))" \
+    [ "$esp_start" -ge $((101 + 8192)) -a "$esp_start" -le $((101 + 8192 + 2)) ]
+  check "adjacent: #3 untouched" [ "$(size_mib "${d}p3")" == "5120" ]
   umount -R /mnt
 }
 
@@ -162,6 +191,7 @@ EOF
 }
 
 test_shrink_windows
+test_shrink_with_free_after
 test_delete_linux
 test_delete_part_of_it
 test_too_little_room

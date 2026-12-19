@@ -390,6 +390,16 @@ largest_free_region() {
              END { if (best + 0 > 0) printf "%d %d %d\n", bs, be, best }'
 }
 
+# The free region that contains <mib> (MiB from the start of the disk): "start end size".
+free_region_at() {
+  parted -ms "$1" unit MiB print free 2>/dev/null |
+    awk -F: -v at="$2" '$5 == "free;" {
+               s = $2; e = $3; z = $4
+               gsub(/MiB/, "", s); gsub(/MiB/, "", e); gsub(/MiB/, "", z)
+               if (s + 0 <= at + 1 && e + 0 > at + 0) { printf "%d %d %d\n", s, e, z; exit }
+             }'
+}
+
 prepare_dualboot_target() {
   # shellcheck source=/dev/null
   source user_dualboot.env
@@ -416,16 +426,22 @@ prepare_dualboot_target() {
 
   # Make room first when the user chose to shrink or delete a partition. Nothing on the disk
   # changes before this point, and the free region is only known once it has run.
+  # The space made joins any free space next to it (the configurator counted that in), so the
+  # install uses the free region that contains the freed space -- not the largest one on the disk.
   if [[ -n ${DUALBOOT_SHRINK_PART:-} || -n ${DUALBOOT_DELETE_PART:-} ]]; then
+    local part anchor_mib
+    part=${DUALBOOT_SHRINK_PART:-$DUALBOOT_DELETE_PART}
+    anchor_mib=$(( $(cat "/sys/class/block/$(basename "$part")/start") / 2048 ))
     if [[ -n ${DUALBOOT_SHRINK_PART:-} ]]; then
       echo "Dual-boot: shrinking $DUALBOOT_SHRINK_PART to ${DUALBOOT_SHRINK_NEW_MIB}MiB"
       swarmarchy-drive-shrink shrink "$DUALBOOT_SHRINK_PART" "$DUALBOOT_SHRINK_NEW_MIB" || return 1
+      anchor_mib=$((anchor_mib + DUALBOOT_SHRINK_NEW_MIB))
     else
       echo "Dual-boot: deleting $DUALBOOT_DELETE_PART"
       swarmarchy-drive-shrink delete "$DUALBOOT_DELETE_PART" || return 1
     fi
     partprobe "$DUALBOOT_DISK" 2>/dev/null || true
-    read -r DUALBOOT_FREE_START_MIB _ DUALBOOT_FREE_SIZE_MIB <<<"$(largest_free_region "$DUALBOOT_DISK")"
+    read -r DUALBOOT_FREE_START_MIB _ DUALBOOT_FREE_SIZE_MIB <<<"$(free_region_at "$DUALBOOT_DISK" "$anchor_mib")"
     # Take only the size the user chose; the rest of the region stays free.
     if [[ -n ${DUALBOOT_USE_MIB:-} && -n ${DUALBOOT_FREE_SIZE_MIB:-} ]] && (( DUALBOOT_USE_MIB < DUALBOOT_FREE_SIZE_MIB )); then
       DUALBOOT_FREE_SIZE_MIB=$DUALBOOT_USE_MIB

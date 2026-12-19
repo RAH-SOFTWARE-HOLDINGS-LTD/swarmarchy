@@ -24,7 +24,7 @@ extract() {
 }
 {
   sed -n -e '/^MIN_DUALBOOT_MIB=/p' -e '/^DUALBOOT_ESP_MIB=/p' -e '/^ESP_TYPE_GUID=/p' "$CONFIGURATOR"
-  for fn in fmt_g ceil_g swarm_min_gib ram_gib print_disk_table render_change_table install_mode_form swarm_size_form; do
+  for fn in region_name combined_note fmt_g ceil_g swarm_min_gib ram_gib print_disk_table render_change_table install_mode_form swarm_size_form; do
     extract "$fn"
   done
 } >"$WORK/functions.sh"
@@ -73,7 +73,7 @@ run() { : >"$WORK/styled"; : >"$WORK/prompts"; tr ',' '\n' <<<"$SIZES" >"$WORK/s
 CANDIDATES="$WIN$LOCKED$EXT" FREE="" PICK="Shrink #3" SIZES="150,"
 run
 check "table lists every partition with its device" grep -qE '^  3 +vda3 +476\.0G +ntfs +Windows$' "$WORK/screen"
-check "menu: shrink Windows" grep -qx 'Shrink #3 (ntfs 476.0G, needs 130G for its files) and install after it' "$WORK/menu"
+check "menu: shrink Windows" grep -qx 'Shrink #3 (ntfs 476.0G, needs 130G for its files) and install in the space freed at its end' "$WORK/menu"
 check "menu: delete ext4" grep -qx 'Delete #5 (ext4 80.0G) and install in its place' "$WORK/menu"
 check "menu: no deleting Windows" bash -c "! grep -q 'Delete #3' '$WORK/menu'"
 check "menu: erase" grep -qx 'Erase the whole disk' "$WORK/menu"
@@ -86,7 +86,7 @@ check "shrink: partition and number recorded" [ "$dualboot_shrink_part:$dualboot
 
 # ── Size prompt ───────────────────────────────────────────────────────────────
 check "size: title names the partition" grep -qx 'STEP: Shrink #3 (ntfs 476.0G)' "$WORK/screen"
-check "size: says where Swarmarchy goes" grep -qx 'Swarmarchy goes in the space freed directly after #3.' "$WORK/styled"
+check "size: says where Swarmarchy goes" grep -qx 'Swarmarchy goes in the space freed at the end of #3.' "$WORK/styled"
 check "size: minimum line" grep -qE '^  Minimum +21G   what Swarmarchy needs: 1G boot \+ 20G root$' "$WORK/screen"
 check "size: maximum line" grep -qE '^  Maximum +346G   476G minus the 130G needed for the files in #3$' "$WORK/screen"
 check "size: hibernation uses this computer's memory" grep -q "Hibernation needs $((21 + RAM))G or more: 21G + ${RAM}G for this computer's memory." "$WORK/styled"
@@ -109,13 +109,14 @@ check "delete: maximum is all of the partition" grep -qE '^  Maximum +80G   all 
 CANDIDATES="$WIN" FREE="477000 490000 13000" PICK="Erase" SIZES=""
 run
 check "erase stays a whole-disk install" [ "$install_mode" == "erase" ]
-check "13 GiB of free space alone is not offered" bash -c "! grep -q 'free space' '$WORK/menu'"
+check "13 GiB of free space alone is not offered" bash -c "! grep -q 'unallocated space' '$WORK/menu'"
 
 LAYOUT='1\t100\t1\t/dev/vda1\tvfat\tSYSTEM\n101\t102400\t2\t/dev/vda2\text4\t-\n102501\t40960\tFREE\t-\t-\t-\n'
 CANDIDATES="" FREE="102501 143461 40960" PICK="Install in" SIZES=""
 run
-check "menu: free space named by the partition before it" grep -qx 'Install in the 40.0G of free space after #2' "$WORK/menu"
-check "table shows the free region" grep -qE '^  - +FREE SPACE +40\.0G' "$WORK/screen"
+HIB40=$( (( 40 < 21 + RAM )) && echo ' (too small for hibernation)')
+check "menu: free space named by where it is, hibernation noted" grep -qxF "Install in the 40.0G of unallocated space at the end of the disk$HIB40" "$WORK/menu"
+check "table shows the free region" grep -qE '^  - +UNALLOCATED +40\.0G' "$WORK/screen"
 LAYOUT='1\t100\t1\t/dev/vda1\tvfat\tSYSTEM\n101\t487424\t3\t/dev/vda3\tntfs\tWindows\n'
 
 CANDIDATES=$'/dev/vda3\tntfs\t40960\t30720\tno\tok\tWindows\n' FREE="" PICK="Erase" SIZES=""
@@ -142,15 +143,67 @@ check "shrink table: #5 unchanged" grep -qE '^  5 +62\.8G ext4 +testext4 +62\.8G
 printf '%b' "$TESTA" | render_change_table delete /dev/nvme0n1p5 0 64307 false >"$WORK/table"
 check "delete-all table reuses the freed number: 1 2 3 4 5 5 6 (got: $(order))" [ "$(order)" == "1 2 3 4 5 5 6 " ]
 check "delete table: #5 deleted" grep -qE '^  5 +62\.8G ext4 +testext4 +- +DELETED: everything on it is lost$' "$WORK/table"
-check "delete-all table: nothing left free, root not encrypted" \
-  bash -c "! grep -q 'left free' '$WORK/table' && grep -qE 'new: Swarmarchy$' '$WORK/table'"
+check "delete-all table: nothing left unallocated, root not encrypted" \
+  bash -c "! grep -q 'left unallocated' '$WORK/table' && grep -qE 'new: Swarmarchy$' '$WORK/table'"
 
 printf '%b' "$TESTA" | render_change_table delete /dev/nvme0n1p5 0 30720 true >"$WORK/table"
-check "delete 30G table: the rest of #5 is left free" grep -qE '^  - +32\.8G FREE SPACE +left free$' "$WORK/table"
+check "delete 30G table: the rest of #5 is left unallocated" grep -qE '^  - +32\.8G UNALLOCATED +left unallocated$' "$WORK/table"
 
 printf '%b' '1\t100\t1\t/dev/vda1\tvfat\tSYSTEM\n101\t102400\t2\t/dev/vda2\text4\t-\n102501\t40960\tFREE\t-\t-\t-\n' |
   render_change_table free 102501 0 40960 true >"$WORK/table"
 check "free table: the free region becomes boot + root (got: $(order))" [ "$(order)" == "1 2 - 3 4 " ]
+
+# ── Free space next to a partition (the Test B disk: #4 49G, 21G free, #5) ───
+TESTB='1\t387\t1\t/dev/nvme0n1p1\tvfat\tSYSTEM\n352365\t50176\t4\t/dev/nvme0n1p4\tbtrfs\ttestbtrfs\n402541\t21504\tFREE\t-\t-\t-\n424045\t64307\t5\t/dev/nvme0n1p5\text4\ttestext4\n'
+B4=$'/dev/nvme0n1p4\tbtrfs\t50176\t10240\tyes\tok\tLinux (btrfs)\n'
+B5=$'/dev/nvme0n1p5\text4\t64307\t2048\tyes\tok\tLinux (ext4)\n'
+LAYOUT=$TESTB CANDIDATES="$B4$B5" FREE="" PICK="Shrink #4" SIZES="58,"
+run
+check "menu: the 21G of free space (the minimum) is offered on its own, without hibernation" grep -qx 'Install in the 21.0G of unallocated space between #4 and #5 (too small for hibernation)' "$WORK/menu"
+check "menu: shrink #4 counts the free space after it" grep -qx 'Shrink #4 (btrfs 49.0G, needs 10G for its files); the space freed at its end is combined with the 21.0G of unallocated space between #4 and #5 for Swarmarchy' "$WORK/menu"
+check "menu: delete #4 counts the free space after it" grep -qx 'Delete #4 (btrfs 49.0G); its space is combined with the 21.0G of unallocated space between #4 and #5 for Swarmarchy' "$WORK/menu"
+check "menu: delete #5 counts the free space before it" grep -qx 'Delete #5 (ext4 62.8G); its space is combined with the 21.0G of unallocated space between #4 and #5 for Swarmarchy' "$WORK/menu"
+check "shrink: maximum is 49 - 10 + 21 = 60G" grep -qE '^  Maximum +60G   49G minus the 10G needed for the files in #4, plus the 21.0G of unallocated space between #4 and #5$' "$WORK/screen"
+check "shrink 58G: #4 shrinks by only 37G, to 12G (got ${dualboot_shrink_new_mib}MiB)" [ "$dualboot_action:$dualboot_shrink_new_mib" == "shrink:12288" ]
+
+LAYOUT=$TESTB CANDIDATES="$B4$B5" FREE="" PICK="Shrink #4" SIZES="21,"
+run
+check "shrink by nothing: 21G fits in the free space, so it installs there" \
+  [ "$dualboot_action:$dualboot_free_start_mib:$dualboot_free_size_mib:$dualboot_shrink_part" == "free:402541:21504:" ]
+
+LAYOUT=$TESTB CANDIDATES="$B4$B5" FREE="" PICK="Delete #5" SIZES="max,"
+run
+check "delete #5 max: all of #5 plus the 21G before it" [ "$dualboot_free_size_mib" == "$((64307 + 21504))" ]
+
+printf '%b' "$TESTB" | render_change_table shrink /dev/nvme0n1p4 12288 59392 true >"$WORK/table"
+check "shrink table: #4 49.0G -> 12.0G" grep -qE '^  4 +49\.0G btrfs +testbtrfs +12\.0G btrfs +testbtrfs +shrunk, files kept$' "$WORK/table"
+check "shrink table: the free space after #4 is used" grep -qE '^  - +21\.0G UNALLOCATED +- +used by Swarmarchy$' "$WORK/table"
+check "shrink table: nothing left unallocated" bash -c "! grep -q 'left unallocated' '$WORK/table'"
+check "shrink table order: 1 4 2 3 - 5 (got: $(order))" [ "$(order)" == "1 4 2 3 - 5 " ]
+
+printf '%b' "$TESTB" | render_change_table delete /dev/nvme0n1p5 0 51200 false >"$WORK/table"
+check "delete table: free space before #5 used, #5 deleted, then the new partitions (got: $(order))" [ "$(order)" == "1 4 - 5 2 3 - " ]
+check "delete table: 83.8G - 50G = 33.8G left unallocated" grep -qE '^  - +33\.8G UNALLOCATED +left unallocated$' "$WORK/table"
+
+LAYOUT='1\t387\t1\t/dev/nvme0n1p1\tvfat\tSYSTEM\n352365\t50176\t4\t/dev/nvme0n1p4\tbtrfs\ttestbtrfs\n402541\t10240\tFREE\t-\t-\t-\n'
+CANDIDATES="$B4" FREE="" PICK="Shrink #4" SIZES="30,"
+run
+check "free space too small alone is explained" grep -q '^  Unallocated space at the end of the disk (10.0G): too small on its own, needs 21G. To use it, shrink or delete #4$' "$WORK/styled"
+check "menu: no option for the 10G free space alone" bash -c "! grep -q 'Install in' '$WORK/menu'"
+check "shrink 30G with 10G free after: #4 shrinks by 20G (got ${dualboot_shrink_new_mib}MiB)" [ "$dualboot_shrink_new_mib" == "$((50176 - 20480))" ]
+
+LAYOUT='1\t387\t1\t/dev/nvme0n1p1\tvfat\tSYSTEM\n388\t5120\tFREE\t-\t-\t-\n5508\t30720\t2\t/dev/nvme0n1p2\text4\t-\n36228\t8192\tFREE\t-\t-\t-\n'
+CANDIDATES=$'/dev/nvme0n1p2\text4\t30720\t2048\tyes\tok\tLinux (ext4)\n' FREE="" PICK="Delete #2" SIZES="max,"
+run
+check "menu: delete says the free space is before and after it" \
+  grep -qx 'Delete #2 (ext4 30.0G); its space is combined with the 5.0G of unallocated space between #1 and #2 and the 8.0G of unallocated space at the end of the disk for Swarmarchy' "$WORK/menu"
+check "delete max: 5 + 30 + 8 = 43G" [ "$dualboot_free_size_mib" == "$((5120 + 30720 + 8192))" ]
+
+LAYOUT='1\t387\t1\t/dev/nvme0n1p1\tvfat\tSYSTEM\n352365\t50176\t4\t/dev/nvme0n1p4\tbtrfs\ttestbtrfs\n402541\t10240\tFREE\t-\t-\t-\n412781\t64307\t5\t/dev/nvme0n1p5\text4\ttestext4\n'
+CANDIDATES="$B4" FREE="" PICK="Erase" SIZES=""
+run
+check "too small: names both neighbouring partitions" \
+  grep -q '^  Unallocated space between #4 and #5 (10.0G): too small on its own, needs 21G. To use it, shrink or delete #4, or delete #5$' "$WORK/styled"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 (( FAILED == 0 ))

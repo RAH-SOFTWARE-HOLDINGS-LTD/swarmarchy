@@ -462,6 +462,26 @@ disk_layout() {
   } | sort -n
 }
 
+# Where a free region lies, by its neighbours: "between #4 and #5", "at the start of the disk",
+# "at the end of the disk". Reads prev_of_free/next_of_free (install_mode_form) by its start.
+region_name() {
+  local prev="${prev_of_free[$1]:-}" next="${next_of_free[$1]:-}"
+  if [[ -n $prev && -n $next ]]; then echo "between #$prev and #$next"
+  elif [[ -n $next ]]; then echo "at the start of the disk"
+  elif [[ -n $prev ]]; then echo "at the end of the disk"
+  else echo "on the disk"; fi
+}
+
+# The unallocated space combined with a partition's: "the 21.0G of unallocated space between #4
+# and #5", or two of them joined by "and". Empty when there is none.
+#   combined_note <before_start> <before_mib> <after_start> <after_mib>
+combined_note() {
+  local -a parts=()
+  (( $2 > 0 )) && parts+=("the $(fmt_g "$2") of unallocated space $(region_name "$1")")
+  (( $4 > 0 )) && parts+=("the $(fmt_g "$4") of unallocated space $(region_name "$3")")
+  if (( ${#parts[@]} == 2 )); then echo "${parts[0]} and ${parts[1]}"; else echo "${parts[0]:-}"; fi
+}
+
 # Size in G with one decimal: 71680 -> 70.0G
 fmt_g() { awk -v m="$1" 'BEGIN { printf "%.1fG", m / 1024 }'; }
 
@@ -481,7 +501,7 @@ print_disk_table() {
     [[ $fstype == "-" ]] && fstype=""
     [[ $label == "-" ]] && label=""
     if [[ $num == "FREE" ]]; then
-      printf '  %-3s %-14s %8s   %s\n' "-" "FREE SPACE" "$(fmt_g "$size")" ""
+      printf '  %-3s %-14s %8s   %s\n' "-" "UNALLOCATED" "$(fmt_g "$size")" ""
     else
       printf '  %-3s %-14s %8s   %-7s %s\n' "$num" "${dev#/dev/}" "$(fmt_g "$size")" "$fstype" "$label"
     fi
@@ -519,26 +539,68 @@ render_change_table() {
     printf '  %-3s %-26s  %-26s  %s\n' "$root_num" "-" "$(cell "$root_mib" btrfs swarmarchy)" "$root_desc"
   }
 
+  # The free space Swarmarchy takes besides the partition itself: after a shrunk partition, and
+  # on both sides of a deleted one (the configurator counted it in). merged holds those rows.
+  local -a merged=()
+  local i last=-1 total=0
+  if [[ $action == "shrink" || $action == "delete" ]]; then
+    for i in "${!rows[@]}"; do
+      IFS=$'\t' read -r start size num dev fstype label <<<"${rows[$i]}"
+      [[ $dev == "$part" ]] || continue
+      if [[ $action == "delete" ]] && (( i > 0 )) && [[ $(cut -f3 <<<"${rows[$((i - 1))]}") == "FREE" ]]; then
+        merged+=($((i - 1)))
+      fi
+      merged+=("$i")
+      if (( i + 1 < ${#rows[@]} )) && [[ $(cut -f3 <<<"${rows[$((i + 1))]}") == "FREE" ]]; then
+        merged+=($((i + 1)))
+      fi
+    done
+    for i in "${merged[@]}"; do
+      IFS=$'\t' read -r start size num dev fstype label <<<"${rows[$i]}"
+      if [[ $num == "FREE" ]]; then
+        total=$((total + size))
+      elif [[ $action == "shrink" ]]; then
+        total=$((total + size - new_mib))
+      else
+        total=$((total + size))
+      fi
+      last=$i
+    done
+  fi
+  left_row() { # the part of the taken space Swarmarchy does not use
+    (( $1 > 0 )) && printf '  %-3s %-26s  %-26s  %s\n' "-" "" "$(printf '%7s UNALLOCATED' "$(fmt_g "$1")")" "left unallocated"
+    return 0
+  }
+
   printf '  %-3s %-26s  %-26s  %s\n' "#" "Before" "After" ""
-  for line in "${rows[@]}"; do
-    IFS=$'\t' read -r start size num dev fstype label <<<"$line"
+  for i in "${!rows[@]}"; do
+    IFS=$'\t' read -r start size num dev fstype label <<<"${rows[$i]}"
     [[ $fstype == "-" ]] && fstype=""
-    if [[ $num == "FREE" ]]; then
+    if [[ " ${merged[*]} " == *" $i "* && $num == "FREE" ]]; then
+      printf '  %-3s %-26s  %-26s  %s\n' "-" "$(printf '%7s UNALLOCATED' "$(fmt_g "$size")")" "-" "used by Swarmarchy"
+      if (( i == last )); then
+        [[ $action == "delete" ]] && new_rows
+        left_row $(( total - swarm_mib ))
+      fi
+    elif [[ $num == "FREE" ]]; then
       if [[ $action == "free" && $start == "$part" ]] && (( ! free_used )); then
         free_used=1
-        printf '  %-3s %-26s  %-26s  %s\n' "-" "$(printf '%7s FREE SPACE' "$(fmt_g "$size")")" "-" "used by Swarmarchy:"
+        printf '  %-3s %-26s  %-26s  %s\n' "-" "$(printf '%7s UNALLOCATED' "$(fmt_g "$size")")" "-" "used by Swarmarchy:"
         new_rows
-        (( size > swarm_mib )) && printf '  %-3s %-26s  %-26s  %s\n' "-" "" "$(printf '%7s FREE SPACE' "$(fmt_g $(( size - swarm_mib )))")" "left free"
+        left_row $(( size - swarm_mib ))
       else
-        printf '  %-3s %-26s  %-26s  %s\n' "-" "$(printf '%7s FREE SPACE' "$(fmt_g "$size")")" "$(printf '%7s FREE SPACE' "$(fmt_g "$size")")" "unchanged"
+        printf '  %-3s %-26s  %-26s  %s\n' "-" "$(printf '%7s UNALLOCATED' "$(fmt_g "$size")")" "$(printf '%7s UNALLOCATED' "$(fmt_g "$size")")" "unchanged"
       fi
     elif [[ $dev == "$part" && $action == "shrink" ]]; then
       printf '  %-3s %-26s  %-26s  %s\n' "$num" "$(cell "$size" "$fstype" "$label")" "$(cell "$new_mib" "$fstype" "$label")" "shrunk, files kept"
       new_rows
+      (( i == last )) && left_row $(( total - swarm_mib ))
     elif [[ $dev == "$part" && $action == "delete" ]]; then
       printf '  %-3s %-26s  %-26s  %s\n' "$num" "$(cell "$size" "$fstype" "$label")" "-" "DELETED: everything on it is lost"
-      new_rows
-      (( size > swarm_mib )) && printf '  %-3s %-26s  %-26s  %s\n' "-" "" "$(printf '%7s FREE SPACE' "$(fmt_g $(( size - swarm_mib )))")" "left free"
+      if (( i == last )); then
+        new_rows
+        left_row $(( total - swarm_mib ))
+      fi
     else
       printf '  %-3s %-26s  %-26s  %s\n' "$num" "$(cell "$size" "$fstype" "$label")" "$(cell "$size" "$fstype" "$label")" "unchanged"
     fi
@@ -573,34 +635,71 @@ install_mode_form() {
   dualboot_delete_part=""
   dualboot_delete_fstype=""
   dualboot_delete_old_mib=""
+  dualboot_delete_total_mib=""
   dualboot_target_num=""
 
   local need_mib=$((MIN_DUALBOOT_MIB + DUALBOOT_ESP_MIB))
   local -a options=() actions=() refused=()
   local -A num_of=() name_of=()
-  local layout start size num dev fstype label prev_num="" region line path size_mib keep_mib deletable status reason
+  local layout start size num dev fstype label prev_num="" line path size_mib keep_mib deletable status reason after_mib around_mib before_mib
 
   layout=$(disk_layout "$disk")
+  # Free space directly before and after each partition: shrinking a partition frees space at
+  # its end, which joins the free space after it; deleting one joins the free space on both sides.
+  local -A free_before=() free_after=() free_before_start=() free_after_start=() prev_of_free=() next_of_free=()
+  local free_start=""
+  local prev_dev="" prev_free=0
   while IFS=$'\t' read -r start size num dev fstype label; do
-    [[ $num == "FREE" || -z $num ]] && continue
+    [[ -z $num ]] && continue
+    if [[ $num == "FREE" ]]; then
+      if [[ -n $prev_dev ]]; then
+        free_after[$prev_dev]=$size
+        free_after_start[$prev_dev]=$start
+        prev_of_free[$start]=${num_of[$prev_dev]}
+      fi
+      prev_free=$size
+      prev_dev=""
+      free_start=$start
+      continue
+    fi
+    [[ -n $free_start ]] && next_of_free[$free_start]=$num
+    free_before_start[$dev]=$free_start
+    free_start=""
     num_of[$dev]=$num
     name_of[$dev]=$([[ $label != "-" ]] && echo "$label" || echo "$fstype")
+    free_before[$dev]=$prev_free
+    prev_free=0
+    prev_dev=$dev
   done <<<"$layout"
 
-  if dualboot_possible "$disk"; then
-    region=$(largest_free_region "$disk")
-    read -r dualboot_free_start_mib _ dualboot_free_size_mib <<<"$region"
-    # Name the free region by the partition just before it.
-    while IFS=$'\t' read -r start size num dev fstype label; do
-      [[ -z $start ]] && continue
-      (( start >= dualboot_free_start_mib )) && break
-      [[ $num != "FREE" ]] && prev_num=$num
-    done <<<"$layout"
-    local where="at the start of the disk"
-    [[ -n $prev_num ]] && where="after #$prev_num"
-    options+=("Install in the $(fmt_g "$dualboot_free_size_mib") of free space $where")
-    actions+=("free")
-  fi
+  # Every free region: an option when Swarmarchy fits in it, otherwise explained.
+  prev_num=""
+  while IFS=$'\t' read -r start size num dev fstype label; do
+    [[ -z $num ]] && continue
+    if [[ $num != "FREE" ]]; then
+      prev_num=$num
+      continue
+    fi
+    local where
+    where=$(region_name "$start")
+    if (( size >= need_mib )); then
+      line="Install in the $(fmt_g "$size") of unallocated space $where"
+      # The hibernation swap file needs the computer's memory on top of the minimum.
+      (( size / 1024 < $(swarm_min_gib) + $(ram_gib) )) && line+=" (too small for hibernation)"
+      options+=("$line")
+      actions+=("free|$start|$size")
+    else
+      local use=""
+      [[ -n $prev_num ]] && use="shrink or delete #$prev_num"
+      if [[ -n ${next_of_free[$start]:-} ]]; then
+        [[ -n $use ]] && use+=", or "
+        use+="delete #${next_of_free[$start]}"
+      fi
+      line="Unallocated space $where ($(fmt_g "$size")): too small on its own, needs $((need_mib / 1024))G"
+      [[ -n $use ]] && line+=". To use it, $use"
+      refused+=("$line")
+    fi
+  done <<<"$layout"
 
   # Partitions that could give up space: shrink one, or delete a Linux one. The checks read
   # every filesystem, so they take a few seconds.
@@ -612,15 +711,23 @@ install_mode_form() {
       refused+=("#$num ${name_of[$path]:-$fstype}: $reason")
       continue
     fi
-    if (( size_mib - keep_mib >= need_mib )); then
-      options+=("Shrink #$num ($fstype $(fmt_g "$size_mib"), needs $(ceil_g "$keep_mib")G for its files) and install after it")
-      actions+=("shrink|$path|$fstype|$size_mib|$keep_mib|$num")
+    after_mib=${free_after[$path]:-0}
+    around_mib=$(( ${free_before[$path]:-0} + after_mib ))
+    if (( size_mib - keep_mib + after_mib >= need_mib )); then
+      line="Shrink #$num ($fstype $(fmt_g "$size_mib"), needs $(ceil_g "$keep_mib")G for its files) and install in the space freed at its end"
+      (( after_mib > 0 )) && line="Shrink #$num ($fstype $(fmt_g "$size_mib"), needs $(ceil_g "$keep_mib")G for its files); the space freed at its end is combined with $(combined_note "" 0 "${free_after_start[$path]}" "$after_mib") for Swarmarchy"
+      options+=("$line")
+      actions+=("shrink|$path|$fstype|$size_mib|$keep_mib|$num|$after_mib|${free_after_start[$path]:-}")
     else
       refused+=("#$num ${name_of[$path]:-$fstype}: too full; it needs $(ceil_g "$keep_mib")G for its files, leaving less than $((need_mib / 1024))G for Swarmarchy")
     fi
-    if [[ $deletable == "yes" ]] && (( size_mib >= need_mib )); then
-      options+=("Delete #$num ($fstype $(fmt_g "$size_mib")) and install in its place")
-      actions+=("delete|$path|$fstype|$size_mib|$num")
+    if [[ $deletable == "yes" ]] && (( size_mib + around_mib >= need_mib )); then
+      line="Delete #$num ($fstype $(fmt_g "$size_mib")) and install in its place"
+      before_mib=${free_before[$path]:-0}
+      (( before_mib + after_mib > 0 )) &&
+        line="Delete #$num ($fstype $(fmt_g "$size_mib")); its space is combined with $(combined_note "${free_before_start[$path]:-}" "$before_mib" "${free_after_start[$path]:-}" "$after_mib") for Swarmarchy"
+      options+=("$line")
+      actions+=("delete|$path|$fstype|$size_mib|$num|$before_mib|$after_mib|${free_before_start[$path]:-}|${free_after_start[$path]:-}")
     fi
   done < <(swarmarchy-drive-shrink candidates "$disk" 2>/dev/null)
 
@@ -633,7 +740,7 @@ install_mode_form() {
   dualboot_esp=$(find_existing_esp "$disk")
 
   step "${disk#/dev/}  $(fmt_g $(( $(lsblk -bdno SIZE "$disk" 2>/dev/null || echo 0) / 1048576 )))  $(lsblk -dno MODEL "$disk" 2>/dev/null | sed 's/ *$//')"
-  print_disk_table <<<"$layout"
+  print_disk_table <<<"$layout" | sed "s/^/${PADDING_LEFT_SPACES:-}/"
   echo
   if (( ${#refused[@]} > 0 )); then
     gum style --foreground 8 "Not available:"
@@ -649,28 +756,43 @@ install_mode_form() {
     [[ ${options[$i]} == "$choice" ]] && action=${actions[$i]}
   done
 
+  local after_start_mib
   case $action in
-    free)
+    free\|*)
+      IFS='|' read -r _ dualboot_free_start_mib dualboot_free_size_mib <<<"$action"
       install_mode="dualboot"
       dualboot_action="free"
       ;;
     shrink\|*)
-      IFS='|' read -r _ dualboot_shrink_part dualboot_shrink_fstype dualboot_shrink_old_mib keep_mib dualboot_target_num <<<"$action"
+      IFS='|' read -r _ dualboot_shrink_part dualboot_shrink_fstype dualboot_shrink_old_mib keep_mib dualboot_target_num after_mib after_start_mib <<<"$action"
+      local max_note="$(ceil_g "$dualboot_shrink_old_mib")G minus the $(ceil_g "$keep_mib")G needed for the files in #$dualboot_target_num"
+      (( after_mib > 0 )) && max_note+=", plus $(combined_note "" 0 "$after_start_mib" "$after_mib")"
       # Backing out of the size prompt goes back to this menu.
       swarm_size_form "Shrink #$dualboot_target_num ($dualboot_shrink_fstype $(fmt_g "$dualboot_shrink_old_mib"))" \
-        "Swarmarchy goes in the space freed directly after #$dualboot_target_num." \
-        $((dualboot_shrink_old_mib - keep_mib)) \
-        "$(ceil_g "$dualboot_shrink_old_mib")G minus the $(ceil_g "$keep_mib")G needed for the files in #$dualboot_target_num" ||
+        "Swarmarchy goes in the space freed at the end of #$dualboot_target_num." \
+        $((dualboot_shrink_old_mib - keep_mib + after_mib)) "$max_note" ||
         { install_mode_form; return 0; }
-      dualboot_shrink_new_mib=$((dualboot_shrink_old_mib - dualboot_free_size_mib))
       install_mode="dualboot"
-      dualboot_action="shrink"
+      if (( dualboot_free_size_mib <= after_mib )); then
+        # The unallocated space after the partition is enough: nothing needs shrinking.
+        dualboot_action="free"
+        dualboot_free_start_mib=$after_start_mib
+        dualboot_shrink_part=""
+      else
+        # The unallocated space after the partition is used first, so it shrinks only by the rest.
+        dualboot_shrink_new_mib=$((dualboot_shrink_old_mib - (dualboot_free_size_mib - after_mib)))
+        dualboot_action="shrink"
+      fi
       ;;
     delete\|*)
-      IFS='|' read -r _ dualboot_delete_part dualboot_delete_fstype dualboot_delete_old_mib dualboot_target_num <<<"$action"
+      local before_start_mib
+      IFS='|' read -r _ dualboot_delete_part dualboot_delete_fstype dualboot_delete_old_mib dualboot_target_num before_mib after_mib before_start_mib after_start_mib <<<"$action"
+      dualboot_delete_total_mib=$((dualboot_delete_old_mib + before_mib + after_mib))
+      local max_note="all of #$dualboot_target_num"
+      (( before_mib + after_mib > 0 )) && max_note+=", plus $(combined_note "$before_start_mib" "$before_mib" "$after_start_mib" "$after_mib")"
       swarm_size_form "Delete #$dualboot_target_num ($dualboot_delete_fstype $(fmt_g "$dualboot_delete_old_mib")). Everything on it is lost." \
-        "Whatever Swarmarchy does not take is left as free space." \
-        "$dualboot_delete_old_mib" "all of #$dualboot_target_num" "$((dualboot_delete_old_mib / 1024))" ||
+        "Whatever Swarmarchy does not take is left unallocated." \
+        "$dualboot_delete_total_mib" "$max_note" "$((dualboot_delete_total_mib / 1024))" ||
         { install_mode_form; return 0; }
       install_mode="dualboot"
       dualboot_action="delete"
@@ -695,8 +817,8 @@ swarm_size_form() {
     step "$title"
     gum style "$where"
     echo
-    printf '  %-11s %4sG   what Swarmarchy needs: %sG boot + %sG root\n' "Minimum" "$min_gib" $((DUALBOOT_ESP_MIB / 1024)) $((MIN_DUALBOOT_MIB / 1024))
-    printf '  %-11s %4sG   %s\n' "Maximum" "$max_gib" "$max_note"
+    printf '%s  %-11s %4sG   what Swarmarchy needs: %sG boot + %sG root\n' "${PADDING_LEFT_SPACES:-}" "Minimum" "$min_gib" $((DUALBOOT_ESP_MIB / 1024)) $((MIN_DUALBOOT_MIB / 1024))
+    printf '%s  %-11s %4sG   %s\n' "${PADDING_LEFT_SPACES:-}" "Maximum" "$max_gib" "$max_note"
     echo
     gum style --foreground 8 "  Hibernation needs ${hib_gib}G or more: ${min_gib}G + ${ram}G for this computer's memory."
     gum style --foreground 8 "  With less, hibernation is turned off."
@@ -777,7 +899,7 @@ confirm_dualboot() {
     shrink) action=shrink part=$dualboot_shrink_part new_mib=$dualboot_shrink_new_mib ;;
     delete)
       action=delete part=$dualboot_delete_part new_mib=0
-      leftover=$(( dualboot_delete_old_mib - dualboot_free_size_mib ))
+      leftover=$(( dualboot_delete_total_mib - dualboot_free_size_mib ))
       ;;
     *) action=free part=$dualboot_free_start_mib new_mib=0 ;;
   esac
@@ -785,10 +907,10 @@ confirm_dualboot() {
   while true; do
     step "Write the changes to ${disk#/dev/}?"
     disk_layout "$disk" | render_change_table "$action" "$part" "$new_mib" "$dualboot_free_size_mib" \
-      "$([[ $mode == "encrypted" ]] && echo true || echo false)"
+      "$([[ $mode == "encrypted" ]] && echo true || echo false)" | sed "s/^/${PADDING_LEFT_SPACES:-}/"
     echo
     if (( leftover > 0 )); then
-      gum style "$(fmt_g "$leftover") of #$dualboot_target_num is left as free space."
+      gum style "$(fmt_g "$leftover") is left unallocated."
     else
       gum style "No space is left unallocated."
     fi
