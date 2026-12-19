@@ -30,6 +30,7 @@ gsettings set org.gnome.desktop.interface gtk-enable-primary-paste true
 systemctl --user daemon-reload
 systemctl --user enable --now swayosd-server.service
 systemctl --user enable --now swayidle.service
+systemctl --user enable --now swarmarchy-nightlight-sleep.service
 # Start oo7-daemon with the session so the keyring is unlocked before any app asks:
 # by default it unlocks itself at startup (oo7-daemon.service.d/no-password.conf);
 # with `swarmarchy toggle keyring-password on`, PAM's session phase hands it the

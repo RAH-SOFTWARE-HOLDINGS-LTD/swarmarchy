@@ -1,0 +1,48 @@
+#!/bin/bash
+
+# swarmarchy:summary=Turn the nightlight off before sleep and back on after waking
+# swarmarchy:group=system
+# swarmarchy:name=nightlight-sleep
+# swarmarchy:args=before|after
+# swarmarchy:hidden=true
+
+# Run by swarmarchy-nightlight-sleep.service: swayidle's before-sleep and after-resume, which
+# follow logind's PrepareForSleep, so every sleep-like state counts (suspend, hibernate,
+# hybrid-sleep, suspend-then-hibernate). Only a nightlight this script turned off is turned back
+# on, with the same wlsunset settings; one that was off before sleep stays off.
+#
+# The service is separate from swayidle.service so that turning idle locking off
+# (swarmarchy-toggle-idle) does not turn this off too.
+
+state="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/swarmarchy-nightlight-sleep"
+uid=$(id -u)
+
+case $1 in
+before)
+  pid=$(pgrep -x -u "$uid" wlsunset | head -n1)
+  [[ -n $pid ]] || exit 0
+  # wlsunset's arguments, one per line, to start it again the same way.
+  tr '\0' '\n' <"/proc/$pid/cmdline" | tail -n +2 >"$state"
+  pkill -x -u "$uid" wlsunset
+  # Wait for it to exit, so normal colours are back before the system sleeps.
+  for _ in {1..20}; do
+    pgrep -x -u "$uid" wlsunset >/dev/null || break
+    sleep 0.1
+  done
+  ;;
+after)
+  [[ -f $state ]] || exit 0
+  mapfile -t args <"$state"
+  rm -f "$state"
+  pgrep -x -u "$uid" wlsunset >/dev/null && exit 0
+  # Give the displays a moment to come back, as swayidle.service's after-resume does.
+  sleep 1
+  # Started through Sway, like swarmarchy-toggle-nightlight's, so it is not part of this
+  # service and survives the service restarting.
+  swaymsg exec "wlsunset $(printf '%q ' "${args[@]}")" >/dev/null
+  ;;
+*)
+  echo "usage: $(basename "$0") before|after" >&2
+  exit 1
+  ;;
+esac

@@ -1,0 +1,14 @@
+[Unit]
+Description=Turn the nightlight off before sleep and back on after waking (Swarmarchy)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+# -w: sleep waits until the nightlight is off.
+ExecStart=/usr/bin/swayidle -w before-sleep '/usr/lib/swarmarchy/bin/swarmarchy-system-nightlight-sleep before' after-resume '/usr/lib/swarmarchy/bin/swarmarchy-system-nightlight-sleep after'
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
