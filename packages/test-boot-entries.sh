@@ -39,7 +39,7 @@ pacman -S --noconfirm --needed linux-aarch64 limine mkinitcpio
 cp "$repo/default/limine/default.conf" /etc/default/limine
 sed -i 's|@@CMDLINE@@|root=UUID=00000000-0000-0000-0000-000000000000 rw|' /etc/default/limine
 sed -i 's/^ENABLE_UKI=.*/ENABLE_UKI=no/' /etc/default/limine
-echo 'SKIP_UEFI=yes' >>/etc/default/limine
+printf '%s\n' 'EFI_REGISTER=no' 'ENABLE_LIMINE_FALLBACK=no' >>/etc/default/limine
 cp "$repo/default/limine/limine.conf" /boot/limine.conf
 sed -i "1i global_dtb: boot():/${dtb}" /boot/limine.conf
 install -Dm755 "$repo/bin/swarmarchy-hook-kernel-vmlinuz" /usr/lib/swarmarchy/bin/swarmarchy-hook-kernel-vmlinuz

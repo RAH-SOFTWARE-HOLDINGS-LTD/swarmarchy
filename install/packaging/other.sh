@@ -15,8 +15,16 @@ mapfile -t wanted < <(grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$manifest" | awk
 
 install=()
 skipped=()
+# The Limine hooks are installed by install/login/limine-snapper.sh, after it writes
+# /etc/default/limine: installing one runs limine-install, which without that file registers its
+# own "Limine" firmware entry first in the boot order and copies itself to EFI/BOOT (2026-12-19
+# install). They are in the [swarmarchy] repo now, so the repo check below no longer skips them.
+boot_phase=(limine-mkinitcpio-hook limine-snapper-sync)
+
 for pkg in "${wanted[@]}"; do
-  if pacman -Q "$pkg" &>/dev/null || pacman -Si "$pkg" &>/dev/null; then
+  if [[ " ${boot_phase[*]} " == *" $pkg "* ]]; then
+    skipped+=("$pkg")
+  elif pacman -Q "$pkg" &>/dev/null || pacman -Si "$pkg" &>/dev/null; then
     install+=("$pkg")
   else
     skipped+=("$pkg")

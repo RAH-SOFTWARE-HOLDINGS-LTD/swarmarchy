@@ -111,9 +111,14 @@ EOF
 
   # On aarch64, limine-install (1.41+) registers its own "Limine" firmware entry and puts it
   # first in the boot order. The installer registers Swarmarchy's entry itself, where the user
-  # chose, so the hook must not add a second one or reorder the machine's boot list.
-  if [[ $(uname -m) == "aarch64" ]] && ! grep -q '^SKIP_UEFI=' /etc/default/limine; then
-    echo 'SKIP_UEFI=yes' | sudo tee -a /etc/default/limine >/dev/null
+  # chose, so the hook must not add a second one or reorder the machine's boot list:
+  #   EFI_REGISTER=no            no "Limine" firmware entry;
+  #   ENABLE_LIMINE_FALLBACK=no  no copy at EFI/BOOT/BOOTAA64.EFI, for which the firmware adds an
+  #                              "EFI Hard Drive (<disk serial>)" entry of its own.
+  # Not SKIP_UEFI=yes: limine-install then forces the EFI/BOOT copy (SET_LIMINE_AS_FALLBACK).
+  if [[ $(uname -m) == "aarch64" ]]; then
+    sudo sed -i '/^SKIP_UEFI=/d; /^EFI_REGISTER=/d; /^ENABLE_LIMINE_FALLBACK=/d' /etc/default/limine
+    printf '%s\n' 'EFI_REGISTER=no' 'ENABLE_LIMINE_FALLBACK=no' | sudo tee -a /etc/default/limine >/dev/null
   fi
 
   sudo pacman -S --noconfirm --needed limine-snapper-sync limine-mkinitcpio-hook
