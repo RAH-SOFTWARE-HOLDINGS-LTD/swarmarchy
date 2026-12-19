@@ -82,7 +82,8 @@ jobs:
             "${BUILD_IMAGE}" \
             /packages/build.sh /no-recipes /out /names.txt
           # Only the packages: build-iso.sh takes them by name from /localpkgs.
-          find out -maxdepth 1 -type f ! -name '*.pkg.tar.*' -delete
+          # build.sh gives out/ to the container's builder user, so only root may delete in it.
+          sudo find out -maxdepth 1 -type f ! -name '*.pkg.tar.*' -delete
           ls -l out
 
       # GitHub stores brave-bin's epoch colon (1:1.x) as a dot; build-iso.sh matches the file by
