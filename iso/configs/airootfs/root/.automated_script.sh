@@ -426,28 +426,25 @@ prepare_dualboot_target() {
 
   # Make room first when the user chose to shrink or delete a partition. Nothing on the disk
   # changes before this point, and the free region is only known once it has run.
-  # The space made joins any free space next to it (the configurator counted that in), so the
-  # install uses the free region that contains the freed space -- not the largest one on the disk.
-  if [[ -n ${DUALBOOT_SHRINK_PART:-} || -n ${DUALBOOT_DELETE_PART:-} ]]; then
-    local part anchor_mib
-    part=${DUALBOOT_SHRINK_PART:-$DUALBOOT_DELETE_PART}
-    anchor_mib=$(( $(cat "/sys/class/block/$(basename "$part")/start") / 2048 ))
-    if [[ -n ${DUALBOOT_SHRINK_PART:-} ]]; then
-      echo "Dual-boot: shrinking $DUALBOOT_SHRINK_PART to ${DUALBOOT_SHRINK_NEW_MIB}MiB"
-      swarmarchy-drive-shrink shrink "$DUALBOOT_SHRINK_PART" "$DUALBOOT_SHRINK_NEW_MIB" || return 1
-      anchor_mib=$((anchor_mib + DUALBOOT_SHRINK_NEW_MIB))
-    else
-      echo "Dual-boot: deleting $DUALBOOT_DELETE_PART"
-      swarmarchy-drive-shrink delete "$DUALBOOT_DELETE_PART" || return 1
-    fi
+  # Apply the plan from the configurator: every planned delete, then every planned shrink
+  # ("<partition>:<new size in MiB>"). Nothing on the disk changes before this point. The
+  # unallocated space they make joins the space next to it, which is the region the user chose;
+  # find it again by a point inside it, as parted's figures can differ by alignment.
+  if [[ -n ${DUALBOOT_SHRINK_PLAN:-} || -n ${DUALBOOT_DELETE_PLAN:-} ]]; then
+    local part entry anchor_mib
+    for part in ${DUALBOOT_DELETE_PLAN:-}; do
+      echo "Dual-boot: deleting $part"
+      swarmarchy-drive-shrink delete "$part" || return 1
+    done
+    for entry in ${DUALBOOT_SHRINK_PLAN:-}; do
+      echo "Dual-boot: shrinking ${entry%:*} to ${entry##*:}MiB"
+      swarmarchy-drive-shrink shrink "${entry%:*}" "${entry##*:}" || return 1
+    done
     partprobe "$DUALBOOT_DISK" 2>/dev/null || true
+    anchor_mib=$((DUALBOOT_FREE_START_MIB + DUALBOOT_FREE_SIZE_MIB / 2))
     read -r DUALBOOT_FREE_START_MIB _ DUALBOOT_FREE_SIZE_MIB <<<"$(free_region_at "$DUALBOOT_DISK" "$anchor_mib")"
-    # Take only the size the user chose; the rest of the region stays free.
-    if [[ -n ${DUALBOOT_USE_MIB:-} && -n ${DUALBOOT_FREE_SIZE_MIB:-} ]] && (( DUALBOOT_USE_MIB < DUALBOOT_FREE_SIZE_MIB )); then
-      DUALBOOT_FREE_SIZE_MIB=$DUALBOOT_USE_MIB
-    fi
     if [[ -z ${DUALBOOT_FREE_SIZE_MIB:-} ]] || (( DUALBOOT_FREE_SIZE_MIB < DUALBOOT_MIN_MIB + DUALBOOT_ESP_MIB )); then
-      echo "Dual-boot: only ${DUALBOOT_FREE_SIZE_MIB:-0}MiB free on $DUALBOOT_DISK after making room; stopping before creating any partition" >&2
+      echo "Dual-boot: only ${DUALBOOT_FREE_SIZE_MIB:-0}MiB unallocated at ${anchor_mib}MiB on $DUALBOOT_DISK after making room; stopping before creating any partition" >&2
       return 1
     fi
   fi

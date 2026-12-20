@@ -77,12 +77,11 @@ test_shrink_windows() {
   cat >"$WORK/user_dualboot.env" <<EOF
 DUALBOOT_DISK=$d
 DUALBOOT_ESP_MIB=1024
-DUALBOOT_FREE_START_MIB=
+DUALBOOT_FREE_START_MIB=17389
 DUALBOOT_FREE_SIZE_MIB=22528
 DUALBOOT_OTHER_ESP=${d}p1
-DUALBOOT_SHRINK_PART=${d}p3
-DUALBOOT_SHRINK_NEW_MIB=17272
-DUALBOOT_DELETE_PART=
+DUALBOOT_SHRINK_PLAN="${d}p3:17272"
+DUALBOOT_DELETE_PLAN=""
 EOF
   check "windows: prepare_dualboot_target succeeds" run_prepare
   check "windows: Windows partition shrunk to 17272 MiB" [ "$(size_mib "${d}p3")" == "17272" ]
@@ -105,13 +104,11 @@ test_shrink_with_free_after() {
   cat >"$WORK/user_dualboot.env" <<EOF
 DUALBOOT_DISK=$d
 DUALBOOT_ESP_MIB=1024
-DUALBOOT_FREE_START_MIB=
+DUALBOOT_FREE_START_MIB=8293
 DUALBOOT_FREE_SIZE_MIB=22528
 DUALBOOT_OTHER_ESP=${d}p1
-DUALBOOT_SHRINK_PART=${d}p2
-DUALBOOT_SHRINK_NEW_MIB=8192
-DUALBOOT_DELETE_PART=
-DUALBOOT_USE_MIB=22528
+DUALBOOT_SHRINK_PLAN="${d}p2:8192"
+DUALBOOT_DELETE_PLAN=""
 EOF
   check "adjacent: prepare_dualboot_target succeeds" run_prepare
   esp=$(lsblk -rnpo PATH "$d" | while read -r p; do [[ $(blkid -p -o value -s LABEL "$p") == SWARMBOOT ]] && echo "$p"; done)
@@ -130,12 +127,11 @@ test_delete_linux() {
   cat >"$WORK/user_dualboot.env" <<EOF
 DUALBOOT_DISK=$d
 DUALBOOT_ESP_MIB=1024
-DUALBOOT_FREE_START_MIB=
+DUALBOOT_FREE_START_MIB=101
 DUALBOOT_FREE_SIZE_MIB=30619
 DUALBOOT_OTHER_ESP=${d}p1
-DUALBOOT_SHRINK_PART=
-DUALBOOT_SHRINK_NEW_MIB=
-DUALBOOT_DELETE_PART=${d}p2
+DUALBOOT_SHRINK_PLAN=""
+DUALBOOT_DELETE_PLAN="${d}p2"
 EOF
   check "delete: prepare_dualboot_target succeeds" run_prepare
   check "delete: swarmarchy root replaces the ext4 partition" \
@@ -143,29 +139,28 @@ EOF
   umount -R /mnt
 }
 
-test_delete_part_of_it() {
-  local d free
-  d=$(new_disk part 30720 "size=100MiB, type=$ESP" "type=$LINUX") || { fail "delete 25G: disk image"; return; }
+# Delete a partition with unallocated space on both sides: Swarmarchy takes all three as one.
+test_delete_merges_both_sides() {
+  local d esp root esp_start
+  d=$(new_disk both 30720 "size=100MiB, type=$ESP" "start=5221MiB, size=10240MiB, type=$LINUX") ||
+    { fail "both sides: disk image"; return; }
   mkfs.ext4 -q "${d}p2"
   cat >"$WORK/user_dualboot.env" <<EOF
 DUALBOOT_DISK=$d
 DUALBOOT_ESP_MIB=1024
-DUALBOOT_FREE_START_MIB=
-DUALBOOT_FREE_SIZE_MIB=25600
+DUALBOOT_FREE_START_MIB=101
+DUALBOOT_FREE_SIZE_MIB=30618
 DUALBOOT_OTHER_ESP=${d}p1
-DUALBOOT_SHRINK_PART=
-DUALBOOT_SHRINK_NEW_MIB=
-DUALBOOT_DELETE_PART=${d}p2
-DUALBOOT_USE_MIB=25600
+DUALBOOT_SHRINK_PLAN=""
+DUALBOOT_DELETE_PLAN="${d}p2"
 EOF
-  check "delete 25G: prepare_dualboot_target succeeds" run_prepare
-  local esp root
+  check "both sides: prepare_dualboot_target succeeds" run_prepare
   esp=$(lsblk -rnpo PATH "$d" | while read -r p; do [[ $(blkid -p -o value -s LABEL "$p") == SWARMBOOT ]] && echo "$p"; done)
   root=$(lsblk -rnpo PATH "$d" | while read -r p; do [[ $(blkid -p -o value -s LABEL "$p") == swarmarchy ]] && echo "$p"; done)
-  check "delete 25G: Swarmarchy takes 25 GiB in total (boot $(size_mib "$esp") + root $(size_mib "$root") MiB)" \
-    [ $(( $(size_mib "$esp") + $(size_mib "$root") )) -le 25600 -a $(( $(size_mib "$esp") + $(size_mib "$root") )) -ge 25500 ]
-  free=$(parted -ms "$d" unit MiB print free | awk -F: '$5 == "free;" { gsub(/MiB/, ""); if ($4 + 0 > b) b = $4 + 0 } END { print int(b) }')
-  check "delete 25G: the rest of the old partition stays free (${free} MiB)" [ "$free" -ge 4900 ]
+  esp_start=$(( $(cat "/sys/class/block/$(basename "$esp")/start") / 2048 ))
+  check "both sides: Swarmarchy starts where the space before #2 started (${esp_start} MiB)" [ "$esp_start" -ge 101 -a "$esp_start" -le 103 ]
+  check "both sides: Swarmarchy takes all ~30G (boot $(size_mib "$esp") + root $(size_mib "$root") MiB)" \
+    [ $(( $(size_mib "$esp") + $(size_mib "$root") )) -ge 30500 ]
   umount -R /mnt
 }
 
@@ -177,12 +172,11 @@ test_too_little_room() {
   cat >"$WORK/user_dualboot.env" <<EOF
 DUALBOOT_DISK=$d
 DUALBOOT_ESP_MIB=1024
-DUALBOOT_FREE_START_MIB=
-DUALBOOT_FREE_SIZE_MIB=
+DUALBOOT_FREE_START_MIB=15101
+DUALBOOT_FREE_SIZE_MIB=10398
 DUALBOOT_OTHER_ESP=${d}p1
-DUALBOOT_SHRINK_PART=${d}p2
-DUALBOOT_SHRINK_NEW_MIB=15000
-DUALBOOT_DELETE_PART=
+DUALBOOT_SHRINK_PLAN="${d}p2:15000"
+DUALBOOT_DELETE_PLAN=""
 EOF
   check "too small: prepare_dualboot_target stops" bash -c "! (cd '$WORK' && source functions.sh && echo false >user_encrypt_installation.txt && prepare_dualboot_target) >/dev/null 2>&1"
   check "too small: no Swarmarchy partition was created" \
@@ -193,7 +187,7 @@ EOF
 test_shrink_windows
 test_shrink_with_free_after
 test_delete_linux
-test_delete_part_of_it
+test_delete_merges_both_sides
 test_too_little_room
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
