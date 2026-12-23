@@ -9,8 +9,8 @@
 # step that finishes what install/preflight/onedrive.sh asked about. first-run/onedrive.sh
 # opens it automatically on the first login; it is also under Setup in swarmarchy-menu.
 #
-# --headless passes config_is_local=false, which makes rclone print a command to run on
-# another machine that has a browser and wait for the token instead of opening one here.
+# --headless skips the browser here: it asks you to run `rclone authorize onedrive` on
+# another machine that has one, and to paste the token it prints.
 
 set -e
 
@@ -38,44 +38,66 @@ if [[ ! -f "$HOME/.config/systemd/user/$UNIT" ]]; then
   exit 1
 fi
 
-if rclone listremotes 2>/dev/null | grep -qx 'onedrive:'; then
-  echo "An 'onedrive:' remote already exists."
-  if gum confirm "Re-authorize it? Choosing no keeps the current token."; then
-    rclone config reconnect onedrive:
-  fi
-else
-  # drive_type=personal matches a consumer OneDrive account. Everything else takes
-  # rclone's default, which is what its own interactive walkthrough would offer.
-  if $HEADLESS; then
-    rclone config create onedrive onedrive drive_type=personal config_is_local=false
-  else
-    rclone config create onedrive onedrive drive_type=personal
-  fi
-fi
+# Sign in with `rclone authorize` and write the remote ourselves instead of using
+# `rclone config create`. After sign-in, config create picks a drive by itself: it takes
+# the first entry of /me/drives, and on some personal accounts that is a Microsoft-internal
+# drive which answers "400 invalidRequest: ObjectHandle is Invalid". rclone then retries it
+# forever, so the script never reaches the point where it could choose the right drive.
+# /me/drive always names the account's main OneDrive.
+conf=$(rclone config file | tail -n 1)
 
-# Make sure the remote points at the account's MAIN drive. `rclone config create` is
-# non-interactive, so it takes the first entry of /me/drives -- and on some personal
-# accounts that list starts with Microsoft-internal drives (ODCMetadataArchive, Bundles_*,
-# GUID-named), which answer "400 invalidRequest: ObjectHandle is Invalid". rclone then saves
-# no drive_id and the mount never comes up. /me/drive always names the main OneDrive.
-if ! rclone config show onedrive 2>/dev/null | grep -q '^drive_id = .'; then
-  access_token=$(rclone config dump | jq -r '.onedrive.token // empty' | jq -r '.access_token // empty')
-  drive_id=""
-  if [[ -n $access_token ]]; then
-    # Header via stdin, so the token never appears on a command line.
-    drive_id=$(printf 'Authorization: Bearer %s\n' "$access_token" |
-      curl -fsS -m 30 -H @- 'https://graph.microsoft.com/v1.0/me/drive?$select=id' |
-      jq -r '.id // empty')
+if rclone config show onedrive 2>/dev/null | grep -q '^drive_id = .' &&
+  ! gum confirm "OneDrive is already signed in. Sign in again? Choosing no keeps the current sign-in."; then
+  echo "Keeping the current OneDrive sign-in."
+else
+  if $HEADLESS; then
+    echo "On a machine with a browser and rclone installed, run:"
+    echo
+    echo "    rclone authorize onedrive"
+    echo
+    echo "Sign in, then paste the text it prints between the arrows here and press Enter:"
+    read -r token
+  else
+    # The sign-in link and progress go to stderr, which stays on screen; the token goes to
+    # stdout, between rclone's "--->" and "<---End paste" markers.
+    token=$(rclone authorize onedrive | sed -n '/--->$/,/^<---End paste/p' | sed '1d;$d' | tr -d '[:space:]')
   fi
-  unset access_token
-  if [[ -z $drive_id ]]; then
-    echo "Could not determine the main OneDrive drive (Microsoft's /me/drive)." >&2
+
+  # Depending on the rclone version the token is printed as JSON or as base64 of it.
+  if ! jq -e '.access_token' <<<"$token" >/dev/null 2>&1; then
+    token=$(base64 -d <<<"$token" 2>/dev/null || true)
+  fi
+  token=$(jq -ce 'select(.access_token and .refresh_token)' <<<"$token" 2>/dev/null || true)
+  if [[ -z $token ]]; then
+    echo "OneDrive sign-in did not return a usable token." >&2
     exit 1
   fi
-  # Written straight into rclone.conf: `rclone config update` re-runs the sign-in flow.
-  conf=$(rclone config file | tail -n 1)
-  sed -i "/^\[onedrive\]$/a drive_id = $drive_id" "$conf"
-  echo "OneDrive: using the main drive ($drive_id)."
+
+  access_token=$(jq -r '.access_token' <<<"$token")
+  # Header via stdin, so the token never appears on a command line.
+  drive=$(printf 'Authorization: Bearer %s\n' "$access_token" |
+    curl -fsS -m 30 -H @- 'https://graph.microsoft.com/v1.0/me/drive?$select=id,driveType' || true)
+  unset access_token
+  drive_id=$(jq -r '.id // empty' <<<"$drive" 2>/dev/null || true)
+  drive_type=$(jq -r '.driveType // empty' <<<"$drive" 2>/dev/null || true)
+  if [[ -z $drive_id || -z $drive_type ]]; then
+    echo "Could not look up your main OneDrive drive (Microsoft's /me/drive)." >&2
+    exit 1
+  fi
+
+  # Replace any existing [onedrive] section, including a half-finished one from an
+  # earlier attempt, and keep every other remote as it was.
+  mkdir -p "$(dirname "$conf")"
+  touch "$conf"
+  chmod 600 "$conf"
+  rest=$(awk '/^\[/{skip=($0=="[onedrive]")} !skip' "$conf")
+  {
+    [[ -n $rest ]] && printf '%s\n\n' "$rest"
+    printf '[onedrive]\ntype = onedrive\ndrive_type = %s\ndrive_id = %s\ntoken = %s\n' \
+      "$drive_type" "$drive_id" "$token"
+  } >"$conf"
+  unset token
+  echo "OneDrive: signed in, using your main drive ($drive_id)."
 fi
 
 mkdir -p "$MOUNT"
