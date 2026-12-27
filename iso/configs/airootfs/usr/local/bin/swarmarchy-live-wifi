@@ -10,11 +10,13 @@
 #
 # Never fatal: every path, including Skip and every failure, exits 0.
 #
-# Test hooks: SWARMARCHY_WIFI_WAIT (seconds to wait for DNS, default 20).
+# Test hooks: SWARMARCHY_WIFI_WAIT (seconds to wait for DNS, default 20),
+# SWARMARCHY_WIFI_SCAN_WAIT (longest wait for a scan, default 30).
 
 set -uo pipefail
 
 WAIT="${SWARMARCHY_WIFI_WAIT:-20}"
+SCAN_WAIT="${SWARMARCHY_WIFI_SCAN_WAIT:-30}"
 CHECK_HOST="archlinux.org"
 
 online() { getent hosts "$CHECK_HOST" >/dev/null 2>&1; }
@@ -43,6 +45,33 @@ list_networks() {
     | sed -nE 's/^(.*[^[:space:]])[[:space:]]+(psk|open|8021x|wep|sae|owe)[[:space:]]+\**$/\2\t\1/p'
 }
 
+scanning() {
+  iwctl station "$dev" show 2>/dev/null \
+    | sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' \
+    | grep -qE '^[[:space:]]*Scanning[[:space:]]+yes'
+}
+
+# `iwctl scan` returns at once while the scan runs on: about 0.2 s for the main 2.4 GHz
+# channels, then 12-13 s for 5 and 6 GHz (measured on a WCN7850). It fails if a scan is
+# already running, such as iwd's own at startup.
+#   scan_networks quick   return once any network is listed
+#   scan_networks full    return once the scan, ours or the one already running, has ended
+scan_networks() {
+  local mode=$1 started=0 i
+  iwctl station "$dev" scan >/dev/null 2>&1 && started=1
+  for (( i = 1; i <= SCAN_WAIT * 2; i++ )); do
+    sleep 0.5
+    # At least 1.5 s, so a quick list has more than the first network to answer.
+    if [[ $mode == "quick" ]] && (( i >= 3 )) && [[ -n $(list_networks) ]]; then
+      return 0
+    fi
+    scanning && continue
+    [[ $started == "1" || -n $(list_networks) ]] && return 0
+    # The scan that was in the way ended without finding anything: run our own.
+    iwctl station "$dev" scan >/dev/null 2>&1 && started=1
+  done
+}
+
 wait_online() {
   local i
   for (( i = 0; i < WAIT; i++ )); do
@@ -55,32 +84,54 @@ wait_online() {
 gum confirm "No internet connection. Connect to Wi-Fi now? (Optional: the install works offline; this is only needed to upload a log if it fails.)" \
   --affirmative "Connect" --negative "Skip" || exit 0
 
+# gum spin runs its command in a new bash, which needs these.
+export dev WAIT SCAN_WAIT CHECK_HOST
+export -f online wait_online list_networks scanning scan_networks
+
+mode="quick"
 while :; do
-  iwctl station "$dev" scan >/dev/null 2>&1 || true
-  sleep 3
+  title="Scanning for Wi-Fi networks..."
+  [[ $mode == "full" ]] && title="Scanning all channels, 5 and 6 GHz included (about 15 seconds)..."
+  gum spin --title "$title" -- bash -c 'scan_networks "$1"' _ "$mode"
+  mode="quick"
+
   mapfile -t rows < <(list_networks)
   if (( ${#rows[@]} == 0 )); then
-    gum confirm "No Wi-Fi networks found." --affirmative "Scan again" --negative "Skip" && continue
-    exit 0
+    gum confirm "No Wi-Fi networks found." --affirmative "Scan again" --negative "Skip" || exit 0
+    mode="full"
+    continue
   fi
 
-  choice="$(printf '%s\n' "${rows[@]}" | cut -f2- | gum choose --header "Choose a Wi-Fi network")" || exit 0
+  more="[ Scan again ]"
+  scanning && more="[ Keep scanning: 5 and 6 GHz networks take longer to appear ]"
+  choice="$( { printf '%s\n' "${rows[@]}" | cut -f2-; echo "$more"; } | gum choose --height 15 --header "Choose a Wi-Fi network")" || exit 0
   [[ -n $choice ]] || exit 0
+  if [[ $choice == "$more" ]]; then
+    mode="full"
+    continue
+  fi
   security="$(printf '%s\n' "${rows[@]}" | awk -F'\t' -v n="$choice" '$2 == n { print $1; exit }')"
 
-  if [[ $security == "open" ]]; then
-    iwctl station "$dev" connect "$choice" >/dev/null 2>&1
-  else
+  connect=(iwctl)
+  if [[ $security != "open" ]]; then
     pass="$(gum input --password --placeholder "Passphrase for $choice")" || exit 0
-    iwctl --passphrase "$pass" station "$dev" connect "$choice" >/dev/null 2>&1
+    connect+=(--passphrase "$pass")
     unset pass
   fi
+  connect+=(station "$dev" connect "$choice")
 
-  if gum spin --title "Connecting to $choice..." -- bash -c "$(declare -f online wait_online); CHECK_HOST=$CHECK_HOST WAIT=$WAIT wait_online"; then
+  # iwctl exits non-zero when joining fails; then there is no point waiting for DNS.
+  if ! gum spin --title "Connecting to $choice..." -- timeout 60 "${connect[@]}"; then
+    gum confirm "Could not join $choice (wrong passphrase, or out of range)." \
+      --affirmative "Try again" --negative "Skip" || exit 0
+    continue
+  fi
+
+  if gum spin --title "Joined $choice. Waiting for the internet..." -- bash -c wait_online; then
     gum style "Connected to $choice."
     exit 0
   fi
 
-  gum confirm "Could not get online through $choice (wrong passphrase, or no DHCP/DNS within ${WAIT}s)." \
+  gum confirm "Joined $choice, but could not get online (no DHCP/DNS within ${WAIT}s)." \
     --affirmative "Try again" --negative "Skip" || exit 0
 done
