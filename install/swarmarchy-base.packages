@@ -62,6 +62,7 @@ impala                     # friendly TUI front-end for iwd
 wireless-regdb             # wireless regulatory database (legal channel/power limits)
 avahi                      # mDNS / zeroconf service discovery on the LAN
 nss-mdns                   # lets the system resolve *.local names via avahi
+openssh                    # ssh client, ssh-keygen, scp (git@ clones need it); the sshd server stays disabled
 
 # ─── Bluetooth ───
 bluetui                    # pair/manage Bluetooth (your headphones) from a TUI

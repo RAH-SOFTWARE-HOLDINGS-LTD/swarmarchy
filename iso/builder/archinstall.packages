@@ -1,4 +1,7 @@
-# Packages for the ISO's live environment + the base target install.
+# Packages downloaded into the ISO's offline repo, so the install works without internet.
+# Being listed here does NOT install a package on the target: archinstall and the install
+# scripts choose from this repo. To install something on every machine, add it to
+# install/swarmarchy-base.packages (that list is downloaded into the ISO too).
 # (build-iso.sh parses only the first token, so inline '# notes' are fine.)
 
 base               # core Arch base meta-package
@@ -19,7 +22,6 @@ swarmarchy-firmware  # REQUIRED: stands in for the linux-firmware metapackage
 alsa-firmware      # extra sound-card firmware
 limine             # the bootloader (installed to the target disk)
 efibootmgr         # create/edit UEFI boot entries during install
-openssh            # SSH server/client (remote install or post-install access)
 pipewire           # audio in the live environment
 snapper            # set up Btrfs snapshots at install time
 btrfs-progs        # mkfs.btrfs in the live ISO + btrfs tooling on the target
