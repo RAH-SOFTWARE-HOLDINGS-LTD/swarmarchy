@@ -123,11 +123,17 @@ EOF
 
   sudo pacman -S --noconfirm --needed limine-snapper-sync limine-mkinitcpio-hook
 
-  # Only snapshot root — /home is user data; rolling it back loses user work
-  if ! sudo snapper list-configs 2>/dev/null | grep -q "root"; then
-    sudo snapper -c root create-config /
+  # Only snapshot root — /home is user data; rolling it back loses user work.
+  # --no-dbus: the installer runs in a chroot with no snapperd, so the DBus path fails,
+  # leaving no /.snapshots and an empty SNAPPER_CONFIGS. limine-snapper-sync then creates
+  # its own config from snapper's stock template on first boot: hourly timeline snapshots.
+  if [[ ! -f /etc/snapper/configs/root ]]; then
+    sudo snapper --no-dbus -c root create-config / || sudo snapper -c root create-config /
   fi
-  sudo cp $SWARMARCHY_PATH/default/snapper/root /etc/snapper/configs/root
+  sudo install -m 0644 $SWARMARCHY_PATH/default/snapper/root /etc/snapper/configs/root
+  echo 'SNAPPER_CONFIGS="root"' | sudo tee /etc/conf.d/snapper >/dev/null
+  sudo systemctl disable snapper-timeline.timer 2>/dev/null || true
+  chrootable_systemctl_enable snapper-cleanup.timer
 
   # Disable btrfs quotas — full qgroup accounting is a major performance drag
   sudo btrfs quota disable / 2>/dev/null || true
