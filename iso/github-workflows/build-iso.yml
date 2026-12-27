@@ -21,7 +21,7 @@
 #     Rebuilds the ISO the release iso-<from> describes. Packages from Arch Linux ARM are today's.
 #     Nothing is saved; the ISO is downloadable from the run page for 1 day.
 #
-# Flashing the downloaded ISO to a USB stick (4 GB or larger; full guide: docs/06-custom-iso.md):
+# Flashing the downloaded ISO to a USB stick (4 GB or larger; full guide: docs/02-custom-iso.md):
 #   lsblk -o NAME,SIZE,TRAN,RM,MODEL,MOUNTPOINT      # the USB is the row with TRAN=usb, RM=1
 #   USB=/dev/sda                                     # edit to match; nvme0n1 is the internal disk
 #   ISO=$(ls -t ~/Downloads/swarmarchy-iso-*.iso | head -1); echo "$ISO"   # check it is the one

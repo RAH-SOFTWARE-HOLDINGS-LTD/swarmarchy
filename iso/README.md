@@ -3,7 +3,7 @@
 The Swarmarchy ISO installs Swarmarchy on Snapdragon X laptops (aarch64). It includes the
 Swarmarchy Configurator as a front-end to archinstall, and runs the layer's `install.sh` (the
 repository root) once base Arch is set up. Flashing and running it:
-[`docs/06-custom-iso.md`](../docs/06-custom-iso.md).
+[`docs/02-custom-iso.md`](../docs/02-custom-iso.md).
 
 ## Building the ISO in GitHub Actions
 
