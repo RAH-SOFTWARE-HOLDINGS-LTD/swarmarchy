@@ -27,7 +27,7 @@
       - display le ENV
     - run_logged /preflight/pacman.sh
       - install build tools
-      - TODO: remove x6586_64-only check
+      - TODO: remove x86_64-only check
     - run_logged /preflight/first-run-mode.sh
       - authorize unpriviliged user to run first-run/<scripts>
     - run_logged /prefilght/disable-mkinitcpio.sh
@@ -66,6 +66,7 @@
     - /packaging/surface.sh - remove - specific to surface
     - /packaging
       - TODO: add linux-firmware-qcom ?? update installation script to install this and then fall back to windows fw
+
   - /config/all.sh
     - /config/config.sh
       - TODO: NOT copy from local git repo
@@ -93,12 +94,14 @@
       - removed
     - /config/fix-powerprofilesctl-shebang.sh
       - manage power profile on linux
+
     - /config/docker.sh
       - need to update to use podman
     - /config/mimetypes
       - remove defaults like Nautilus and HEY
     - /config/user-dirs.sh
       - create user dirs and such..updated already
+
     - /config/nautilus-python.sh
       - need to add yazi keybinding to replace localsend.py and transcode.py
       - to be removed
@@ -119,3 +122,99 @@
     - /config/powerprofilesctl-rules
       - auto profile switching (power-aware, balanced, performance) - useful, keep
     - /config/wifi-powersave-rules.sh
+    - removed hardware/fix-....they don't apply to this machine.
+  - /config/login/all.sh
+    - /login/default-keyring
+<!---->
+<!---->
+
+- ctrl - system and settings
+- alt - layout control
+- shift - (currently) move windows with h/j/k/l
+
+- swarmarchy-menu style/unlock/tokyo night is not working. Fix it
+- swarmarchy-menu style/font - what is currently being used in this OS? I think it should be nerd font mono of sorts. Can you make it so that swarmarchy does not install any themes besides nerd fonts. Any defaults that come with arch linux is okay...
+
+- remove:
+  - github (swarmarchy-menu app/github)
+  - swarmarchy (swarmarchy-menu learn/swarmarchy)
+
+- remove:
+  - launch editor (nvim) - super+shift+n
+  - SUPER+Shift+a | swarmarchy-launch-webapp "https://chatgpt.com"
+  - SUPER+Shift+p - don't launch google photos...
+  - SUPER+Shift+x | swarmarchy-launch-webapp "https://x.com/"
+  - SUPER+Shift+y | swarmarchy-launch-webapp "https://youtube.com/"
+  - SUPER+Shift+Alt+a | swarmarchy-launch-webapp "https://grok.com
+  - SUPER+Shift+Alt+f | foot -D "$(swarmarchy-cmd-terminal-cwd)" -e yazi - already have filemanager
+  - SUPER+Shift+Alt+g` | `swarmarchy-launch-or-focus-webapp WhatsApp "https://web.whatsapp.com/"`
+  - SUPER+Shift+Alt+x` | `swarmarchy-launch-webapp "https://x.com/compose/post"`
+  - SUPER+Ctrl+f` | Global fullscreen
+  - SUPER+Ctrl+space` | `swarmarchy-menu background`
+  - SUPER+Ctrl+Tab` | workspace back_and_forth | |
+  - SUPER+Shift+Ctrl+g` | `swarmarchy-launch-or-focus-webapp "Google Messages" "https://messages.google.com/web/conversations"` | |
+  - SUPER+Shift+Ctrl+r` | `swarmarchy-reminder clear` | |
+  - SUPER+Ctrl+Alt+b` | `notify-send -u low "$(swarmarchy-battery-status)"` | |
+  - SUPER+Ctrl+Alt+Delete` | `swarmarchy-wm-monitor-internal-mirror toggle` | |
+  - SUPER+Ctrl+Alt+t` | `notify-send -u low "    $(date +'%A %H:%M  ·  %d %B %Y  ·  Week %V')"` | |
+  - Alt+XF86AudioLowerVolume` | `swarmarchy-swayosd-client --output-volume -1` | |
+  - Alt+XF86AudioRaiseVolume` | `swarmarchy-swayosd-client --output-volume +1` | |
+  - Alt+XF86MonBrightnessDown` | `swarmarchy-brightness-display 1%-` | |
+  - Alt+XF86MonBrightnessUp` | `swarmarchy-brightness-display +1%` | |
+  - Shift+XF86MonBrightnessDown` | `swarmarchy-brightness-display 1%` | |
+  - Shift+XF86MonBrightnessUp` | `swarmarchy-brightness-display 100%` | |
+  - Alt+Shift+Tab` | focus prev | |
+  - Ctrl+Alt+Delete` | Close all windows | |
+  - Ctrl+Alt+Tab` | Cycle monitors | |
+  - Ctrl+Alt+Shift+Tab` | focus output left | |
+  - Print` | `swarmarchy-capture-screenshot` | |
+  - XF86Calculator` | gnome-calculator | | -- this one is gone, no? remove config if gnome-calculator is removed from package list
+  - SUPER+Alt+Return` | `$term --dir="$(swarmarchy-cmd-terminal-cwd)" bash -c "tmux attach \|\| tmux new -s Work"` | |
+
+update keybindings:
+- super+ctrl+l - nightlight
+- super+ctrl+period - mako dismiss
+- super+ctrl+shift+period - mako dismiss all
+- super+ctrl+comma - mako restore
+- super+ctrl+shift+comma - mako invoke
+- super+ctrl+n - swarmarchy-toggle-notification-silencing
+- super+e - file explorer/manager (yazi)
+- super+alt+f - fullscreen (or u?)
+- super+alt+t - floating (or f?) - current super+alt+t
+- super+alt+g - layout toggle tabbed stacking/split
+- super+alt+q - close window
+- super+alt+s - toggle split direction
+- super+alt+minus - swarmarchy-wm-monitor-scaling-cycle --reverse
+- super+alt+equal - monitor scaling
+- super+alt+h - focus left
+- super+alt+j - focus down
+- super+alt+k - focus up
+- super+alt+l - focus right
+- super+shift+h - move window left
+- super+shift+j - move window down
+- super+shift+k - move window up
+- super+shift+l - move window right
+- super+alt+shift+h - move workspace left
+- super+alt+shift+j - move workspace down
+- super+alt+shift+k - move workspace up
+- super+alt+shift+l - move workspace right
+- super+alt+left - resize shrink width 100px
+- super+alt+down - resize shrink height 100px
+- super+alt+up - resize grow height 100px
+- super+alt+right - resize grow width 100px
+- super+alt+return - open browser
+- super+alt+shift+return - open browser in private mode
+- super+ctrl+h - swarmarchy-menu hardware
+- super+ctrl+m - swarmarchy-launch-tui btop (monitor)
+- super+ctrl+t - swarmarchy-transcode` | |
+- super+ctrl+x - swarmarchy-capture-text-extraction` | |
+- super+ctrl+r - set reminder
+- super+ctrl+shift+r - show all reminders
+- super+ctrl+e - erase reminder
+
+any orphaned keybindings should be removed (ie. super+alt+slash)
+
+- what is currently prompted during os installation?
+- fix the stupid issue with workspaces always switching places...
+- fix the lock screen not turning off monitors
+- use normal scrolling with touchpad and mouse should do normal scrolling
